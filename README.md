@@ -62,7 +62,8 @@ Brother QL-820NWBc
 HTTPS 페이지가 `http://192.168.x.x` 로 요청하는 것을 막습니다(mixed content).
 그래서 파이는 아이패드가 신뢰하는 인증서가 있어야 합니다. 교회 도메인으로
 Let's Encrypt 인증서를 받거나, 도메인이 없으면 자체 인증서를 아이패드에 한 번
-설치합니다. 절차는 [bridge/README.md](bridge/README.md) 4번에 있습니다.
+설치합니다. 절차는 [bridge/README.md](bridge/README.md) 4번(인증서)과 7번(아이패드 설치)에
+있습니다.
 
 ---
 
@@ -148,7 +149,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Bethel-Church-of-Oregon/star
 
 OS 굽기부터 아이패드 인증서 설치까지 전체 순서는 [bridge/README.md](bridge/README.md)
 의 **빠른 설치**에 있습니다. 설치가 끝나면 나오는 **브릿지 주소**와 **브릿지 키**를
-앱 세팅 → 프린터 탭에 넣습니다.
+앱 세팅 → 프린터 탭에 넣습니다. 이 스크립트를 쓰면 bridge/README.md 의 수동 설치
+단계는 하지 않아도 됩니다. Mac이나 Windows는 SD카드를 굽고 SSH로 접속하는 데만 씁니다.
 
 ### 3-5. 아이패드
 
@@ -351,7 +353,9 @@ tests/                        래스터 / 라벨 / 출석 날짜 / 브릿지 / S
 | 증상 | 확인할 것 |
 |---|---|
 | 프린터 아이콘이 **빨강** | 브릿지나 프린터에 연결이 안 됩니다. 아이콘에 손가락을 대면 이유가 뜹니다. 파이 전원, `journalctl -u starlight-bridge -f`, 아이패드가 같은 와이파이인지 확인 |
-| `프린트 브릿지에 연결할 수 없습니다` | 파이가 꺼졌거나, 다른 네트워크이거나, **아이패드가 인증서를 신뢰하지 않는** 경우입니다. 아이패드 Safari로 브릿지 주소를 직접 열어 경고가 뜨는지 보세요 ([bridge/README.md](bridge/README.md) 4번) |
+| `프린트 브릿지에 연결할 수 없습니다` | 파이가 꺼졌거나, 다른 네트워크이거나, **아이패드가 인증서를 신뢰하지 않는** 경우입니다. 아이패드 Safari로 브릿지 주소를 직접 열어 경고가 뜨는지 보세요 ([bridge/README.md](bridge/README.md) 7번) |
+| 아이패드 Safari에서 브릿지 주소를 열면 경고가 뜸 (전에는 됐음) | 파이 IP가 바뀌어 인증서와 맞지 않는 경우입니다. 공유기에서 파이 IP를 예약하고, 파이에서 `bash make-cert.sh <파이IP> starlight-pi.local` 을 다시 실행하세요 ([bridge/README.md](bridge/README.md) 4-B) |
+| 파이에서 `: invalid option name: set: pipefail` | Windows에서 복사한 파일의 줄바꿈(CRLF) 문제입니다. 파이의 `~/starlight-bridge` 에서 `sed -i 's/\r$//' *.sh *.mjs *.json *.service` |
 | 아이콘이 **주황** / `용지가 없습니다` | 롤을 다시 넣고 확인 화면의 **다시 인쇄** 를 누르세요. 같은 이름표가 다시 나갑니다 |
 | `브릿지 키가 맞지 않습니다` | 앱 세팅의 브릿지 키와 파이 `config.json` 의 `key` 가 다릅니다 |
 | 세팅에 `들어있는 용지` 가 설정과 다르다는 경고 | 프린터에 다른 폭의 롤이 들어 있습니다. 테이프 폭 설정을 맞추세요 |
