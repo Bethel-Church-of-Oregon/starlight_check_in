@@ -198,7 +198,11 @@ export function renderLabelStream(options: {
               255 * (255 - alpha)) /
             255
       if (luminance < threshold) {
-        const pin = offsetDots + x
+        // The head fires its pins in the opposite order to canvas x, seen
+        // from the output side: x = 0 on the canvas is the *last* printable
+        // pin. Mapping x straight onto pins printed every label mirrored
+        // (brother_ql flips its image left-right for the same reason).
+        const pin = offsetDots + (printableDots - 1 - x)
         line[pin >> 3] |= 0x80 >> (pin & 7)
       }
     }

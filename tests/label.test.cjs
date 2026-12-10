@@ -131,7 +131,10 @@ t('a blank canvas produces blank raster lines', () => {
   }
 })
 
-t('canvas pixel (0,0) lands on pin 12 of raster line 0', () => {
+// The head fires pins in the opposite order to canvas x (seen from the output
+// side), so canvas x = 0 is the last printable pin. Confirmed on paper: the
+// straight x -> pin mapping printed mirrored labels.
+t('canvas pixel (0,0) lands on the last printable pin (707) of raster line 0', () => {
   installCanvasStub((x, y) => (x === 0 && y === 0 ? BLACK : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
@@ -139,11 +142,11 @@ t('canvas pixel (0,0) lands on pin 12 of raster line 0', () => {
     mediaWidthMm: 62, labelLengthMm: 30,
   })
   const lines = R.decodeCompressedLines(stream).map((c) => unpackBits(c, 90))
-  assert.deepStrictEqual(setPins(lines[0]), [12], 'left dead zone is 12 pins wide')
+  assert.deepStrictEqual(setPins(lines[0]), [707], 'right dead zone is 12 pins wide')
   assert.deepStrictEqual(setPins(lines[1]), [], 'only the first line is marked')
 })
 
-t('the far corner lands on the last printable pin of the last line', () => {
+t('the far corner lands on the first printable pin (12) of the last line', () => {
   const lengthDots = Math.round((30 / 25.4) * 300) // 354
   installCanvasStub((x, y) => (x === 695 && y === lengthDots - 1 ? BLACK : WHITE()))
   const { renderLabelStream } = load()
@@ -153,12 +156,11 @@ t('the far corner lands on the last printable pin of the last line', () => {
   })
   const lines = R.decodeCompressedLines(stream).map((c) => unpackBits(c, 90))
   assert.strictEqual(lines.length, lengthDots)
-  assert.deepStrictEqual(setPins(lines[lengthDots - 1]), [12 + 695])
-  assert.strictEqual(12 + 695, 707, 'right dead zone is also 12 pins')
+  assert.deepStrictEqual(setPins(lines[lengthDots - 1]), [12], 'left dead zone is also 12 pins')
 })
 
 t('every canvas row maps to its own raster line, in order', () => {
-  // A diagonal: pixel (y, y) black. Line y must have exactly pin 12+y set.
+  // A diagonal: pixel (y, y) black. Line y must have exactly pin 707-y set.
   installCanvasStub((x, y) => (x === y ? BLACK : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
@@ -167,7 +169,7 @@ t('every canvas row maps to its own raster line, in order', () => {
   })
   const lines = R.decodeCompressedLines(stream).map((c) => unpackBits(c, 90))
   lines.forEach((line, y) => {
-    assert.deepStrictEqual(setPins(line), [12 + y], `raster line ${y}`)
+    assert.deepStrictEqual(setPins(line), [707 - y], `raster line ${y}`)
   })
 })
 
@@ -214,7 +216,7 @@ t('narrower tape shifts the artwork to its own pin window', () => {
     mediaWidthMm: 29, labelLengthMm: 20,
   })
   const first = unpackBits(R.decodeCompressedLines(stream)[0], 90)
-  assert.deepStrictEqual(setPins(first), [207], '29mm tape starts at pin 207')
+  assert.deepStrictEqual(setPins(first), [207 + 305], '29mm tape: pins 207..512')
 })
 
 t('renderLabelPreview returns a data URL in readable orientation', () => {
