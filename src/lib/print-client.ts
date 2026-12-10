@@ -11,7 +11,8 @@
  */
 
 import { assembleJob } from './brother'
-import { renderLabelStream, waitForFonts } from './label'
+import { mmToDots, renderLabelPrintImage, renderLabelStream, waitForFonts } from './label'
+import { mediaSpec } from './raster'
 import type { LabelPayload, LabelSettings, PrinterSettings } from './types'
 
 export interface BridgeStatus {
@@ -31,7 +32,14 @@ export class PrintError extends Error {
   /** True when a person has to fix something at the printer. */
   constructor(
     message: string,
-    readonly needsAttention: boolean
+    readonly needsAttention: boolean,
+    /**
+     * True when the bridge never answered (or has no address), so the job
+     * never reached anything. Only then is printing through the browser's own
+     * dialog worth offering: a printer-side error (paper, cover) would stop
+     * AirPrint just the same.
+     */
+    readonly bridgeDown = false
   ) {
     super(message)
   }
@@ -83,7 +91,7 @@ export async function sendToBridge(
   label = ''
 ): Promise<void> {
   if (!bridgeConfigured(printer)) {
-    throw new PrintError('프린트 브릿지 주소가 설정되지 않았습니다 (세팅 → 프린터)', true)
+    throw new PrintError('프린트 브릿지 주소가 설정되지 않았습니다 (세팅 → 프린터)', true, true)
   }
 
   let response: Response
@@ -105,6 +113,7 @@ export async function sendToBridge(
     // bridge's certificate. Safari gives the page no way to tell them apart.
     throw new PrintError(
       '프린트 브릿지에 연결할 수 없습니다 — 라즈베리파이 전원, 같은 와이파이인지, 인증서를 확인해 주세요',
+      true,
       true
     )
   }
@@ -155,4 +164,81 @@ export async function fetchBridgeStatus(
       messages: ['프린트 브릿지에 연결할 수 없습니다'],
     }
   }
+}
+
+// --- fallback: the browser's own print dialog (AirPrint) --------------------
+//
+// When the bridge is down the iPad can still reach the QL-820NWBc over
+// AirPrint. That needs a tap on "Print" in Safari's dialog, so it is the
+// fallback, not the default. The label goes into a hidden element that only
+// the print stylesheet shows (globals.css, #starlight-print-sheet).
+//
+// It is prepared ahead of time because Safari may ignore window.print() that
+// does not come straight from a tap: with the sheet ready, the button's click
+// handler can call window.print() synchronously.
+
+const SHEET_ID = 'starlight-print-sheet'
+const PAGE_STYLE_ID = 'starlight-print-page'
+
+/** Render the label and put it in the hidden print sheet. */
+export async function prepareBrowserPrint(options: {
+  payload: LabelPayload
+  label: LabelSettings
+  printer: PrinterSettings
+  timezone: string
+}): Promise<void> {
+  await waitForFonts()
+  const { mediaWidthMm, labelLengthMm } = options.printer
+  const blob = await renderLabelPrintImage({
+    payload: options.payload,
+    label: options.label,
+    timezone: options.timezone,
+    mediaWidthMm,
+    labelLengthMm,
+  })
+
+  const image = new Image()
+  image.alt = ''
+  image.src = URL.createObjectURL(blob)
+  await image.decode().catch(() => {})
+
+  // The image is the printable area of the tape (a few mm narrower than the
+  // tape itself), at the configured label length. A hair shorter than the
+  // page, so rounding never spills a blank second label.
+  const { printableDots } = mediaSpec(mediaWidthMm)
+  const lengthDots = Math.max(100, mmToDots(labelLengthMm))
+  const heightMm = Math.max(10, (lengthDots / 300) * 25.4 - 1)
+  const widthMm = (heightMm * printableDots) / lengthDots
+  image.style.width = `${widthMm.toFixed(2)}mm`
+  image.style.height = `${heightMm.toFixed(2)}mm`
+
+  clearBrowserPrint()
+  const sheet = document.createElement('div')
+  sheet.id = SHEET_ID
+  sheet.appendChild(image)
+  document.body.appendChild(sheet)
+
+  const style = document.createElement('style')
+  style.id = PAGE_STYLE_ID
+  style.textContent = `@page { size: ${mediaWidthMm}mm ${labelLengthMm}mm; margin: 0; }`
+  document.head.appendChild(style)
+}
+
+export function browserPrintReady(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.getElementById(SHEET_ID))
+}
+
+/** Open the print dialog. Call it straight from a tap where possible. */
+export function openBrowserPrint(): void {
+  if (browserPrintReady()) window.print()
+}
+
+/** Take the prepared label out of the page again. */
+export function clearBrowserPrint(): void {
+  if (typeof document === 'undefined') return
+  const sheet = document.getElementById(SHEET_ID)
+  const image = sheet?.querySelector('img')
+  if (image?.src.startsWith('blob:')) URL.revokeObjectURL(image.src)
+  sheet?.remove()
+  document.getElementById(PAGE_STYLE_ID)?.remove()
 }

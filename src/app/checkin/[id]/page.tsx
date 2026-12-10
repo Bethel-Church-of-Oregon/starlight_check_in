@@ -6,11 +6,26 @@ import Avatar, { displayName } from '@/components/Avatar'
 import { AlertIcon, ArrowLeftIcon, CheckIcon, PrinterIcon } from '@/components/icons'
 import { useApp } from '@/components/app-context'
 import { randomCheckInMessage } from '@/lib/messages'
-import { PrintError, buildLabelJob, sendToBridge } from '@/lib/print-client'
+import {
+  PrintError,
+  buildLabelJob,
+  clearBrowserPrint,
+  openBrowserPrint,
+  prepareBrowserPrint,
+  sendToBridge,
+} from '@/lib/print-client'
 import type { LabelPayload, LabelSettings, PrinterSettings, Student } from '@/lib/types'
 
 type Phase = 'loading' | 'select' | 'submitting' | 'confirm'
-type PrintPhase = 'idle' | 'rendering' | 'sending' | 'done' | 'failed' | 'skipped'
+/** 'fallback': the bridge was unreachable, so the label goes out via AirPrint. */
+type PrintPhase = 'idle' | 'rendering' | 'sending' | 'done' | 'failed' | 'skipped' | 'fallback'
+
+interface PrintArgs {
+  labelPayload: LabelPayload
+  label: LabelSettings
+  printer: PrinterSettings
+  timezone: string
+}
 
 interface HistoryRow {
   id: string
@@ -40,6 +55,13 @@ export default function CheckInScreen() {
   const [returnSeconds, setReturnSeconds] = useState<number | null>(null)
   /** The assembled job, kept so "다시 인쇄" resends the exact same label. */
   const lastJob = useRef<{ bytes: Uint8Array; printer: PrinterSettings; label: string } | null>(null)
+  /** What the label was made from, for drawing it again for AirPrint. */
+  const lastArgs = useRef<PrintArgs | null>(null)
+  /** The AirPrint sheet is in the page and the button can print right away. */
+  const [fallbackReady, setFallbackReady] = useState(false)
+
+  // Do not leave a child's label sitting in the page after we leave it.
+  useEffect(() => () => clearBrowserPrint(), [])
 
   // --- load the student ---------------------------------------------------
   useEffect(() => {
@@ -71,6 +93,29 @@ export default function CheckInScreen() {
   }, [history, app.general.timezone])
 
   // --- printing -------------------------------------------------------------
+  // Bridge unreachable: draw the label for the browser's print dialog and
+  // open it. Safari may ignore a print() that does not follow a tap, which
+  // is why the screen also shows an "AirPrint로 인쇄" button.
+  const startFallback = useCallback(async () => {
+    const args = lastArgs.current
+    if (!args) return
+    setPrintPhase('fallback')
+    setFallbackReady(false)
+    try {
+      await prepareBrowserPrint({
+        payload: args.labelPayload,
+        label: args.label,
+        printer: args.printer,
+        timezone: args.timezone,
+      })
+      setFallbackReady(true)
+      openBrowserPrint()
+    } catch {
+      setPrintError('AirPrint용 이름표를 만들지 못했습니다.')
+      setPrintPhase('failed')
+    }
+  }, [])
+
   const send = useCallback(async () => {
     const job = lastJob.current
     if (!job) return
@@ -81,21 +126,21 @@ export default function CheckInScreen() {
       setPrintPhase('done')
     } catch (err) {
       setPrintError(err instanceof Error ? err.message : '인쇄에 실패했습니다.')
-      setPrintPhase('failed')
+      if (err instanceof PrintError && err.bridgeDown) {
+        await startFallback()
+      } else {
+        setPrintPhase('failed')
+      }
     }
-  }, [])
+  }, [startFallback])
 
   const runPrint = useCallback(
-    async (args: {
-      labelPayload: LabelPayload
-      label: LabelSettings
-      printer: PrinterSettings
-      timezone: string
-    }) => {
+    async (args: PrintArgs) => {
       if (!args.printer?.enabled) {
         setPrintPhase('skipped')
         return
       }
+      lastArgs.current = args
       try {
         setPrintPhase('rendering')
         const bytes = await buildLabelJob({
@@ -201,7 +246,24 @@ export default function CheckInScreen() {
           <span>{printStatusText(printPhase, printError)}</span>
         </div>
 
-        {printPhase === 'failed' ? (
+        {printPhase === 'fallback' ? (
+          <div style={{ display: 'flex', gap: 10, marginTop: 22, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btnLarge btnPrimary"
+              disabled={!fallbackReady}
+              onClick={openBrowserPrint}
+            >
+              {fallbackReady ? <PrinterIcon size={18} /> : <span className="spinner" />} AirPrint로 인쇄
+            </button>
+            <button type="button" className="btn btnLarge" onClick={() => void send()}>
+              브릿지 다시 시도
+            </button>
+            <button type="button" className="btn btnLarge" onClick={goHome}>
+              확인
+            </button>
+          </div>
+        ) : printPhase === 'failed' ? (
           <div style={{ display: 'flex', gap: 10, marginTop: 22, flexWrap: 'wrap', justifyContent: 'center' }}>
             {lastJob.current && (
               <button type="button" className="btn btnLarge" onClick={() => void send()}>
@@ -329,6 +391,8 @@ function printStatusText(phase: PrintPhase, error: string | null): string {
       return '인쇄가 꺼져 있습니다'
     case 'failed':
       return error ?? '인쇄에 실패했습니다'
+    case 'fallback':
+      return '브릿지에 연결할 수 없어 AirPrint로 인쇄합니다 — 인쇄 창에서 프린터를 고르고 [프린트]를 눌러 주세요'
   }
 }
 

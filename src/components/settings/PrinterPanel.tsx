@@ -7,6 +7,9 @@ import {
   bridgeConfigured,
   buildLabelJob,
   fetchBridgeStatus,
+  clearBrowserPrint,
+  openBrowserPrint,
+  prepareBrowserPrint,
   sendToBridge,
   type BridgeStatus,
 } from '@/lib/print-client'
@@ -45,6 +48,7 @@ export default function PrinterPanel({
 
   useEffect(() => setDraft(printer), [printer])
   useEffect(() => setLabelDraft(label), [label])
+  useEffect(() => () => clearBrowserPrint(), [])
 
   // Status comes from the bridge on the LAN, using the *saved* address — the
   // draft may be half-typed.
@@ -128,6 +132,28 @@ export default function PrinterPanel({
     }
   }
 
+  // The fallback the check-in screen uses when the bridge is down, so it can
+  // be tried out (and the paper size picked in the dialog) before a Sunday
+  // needs it.
+  const testAirPrint = async () => {
+    setMessage(null)
+    if (dirty) {
+      setMessage({ kind: 'warn', text: '먼저 저장한 뒤 테스트 인쇄를 실행해 주세요.' })
+      return
+    }
+    try {
+      await prepareBrowserPrint({
+        payload: { ...SAMPLE, checkedInAt: new Date().toISOString() },
+        label,
+        printer,
+        timezone,
+      })
+      openBrowserPrint()
+    } catch (error) {
+      setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'AirPrint 테스트 실패' })
+    }
+  }
+
   const set = <K extends keyof PrinterSettings>(key: K, value: PrinterSettings[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
   const setLabel = <K extends keyof LabelSettings>(key: K, value: LabelSettings[K]) =>
@@ -146,6 +172,9 @@ export default function PrinterPanel({
           <>
             <button type="button" className="btn" onClick={() => void testPrint()} disabled={testing}>
               {testing ? <span className="spinner" /> : <PrinterIcon size={16} />} 테스트 인쇄
+            </button>
+            <button type="button" className="btn" onClick={() => void testAirPrint()}>
+              AirPrint 테스트
             </button>
             <button type="button" className="btn btnPrimary" onClick={() => void save()} disabled={!dirty || saving}>
               {saving ? <span className="spinner" /> : dirty ? '변경사항 저장' : '저장됨'}

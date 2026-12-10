@@ -159,27 +159,9 @@ export function renderLabelStream(options: {
   threshold?: number
 }): { stream: Uint8Array; rasterCount: number } {
   const { printableDots, offsetDots } = mediaSpec(options.mediaWidthMm)
-  const lengthDots = Math.max(100, mmToDots(options.labelLengthMm))
   const threshold = options.threshold ?? 160
 
-  const canvas = document.createElement('canvas')
-  canvas.width = printableDots
-  canvas.height = lengthDots
-
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) throw new Error('Canvas 2D context unavailable')
-
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-  // (u, v) in readable coordinates lands at (tapeDots - v, u) on the canvas:
-  // a true 90° rotation, so nothing comes out mirrored.
-  ctx.save()
-  ctx.translate(printableDots, 0)
-  ctx.rotate(Math.PI / 2)
-  drawLabel(ctx, lengthDots, printableDots, options.payload, options.label, options.timezone)
-  ctx.restore()
-
+  const { canvas, ctx } = drawTapeCanvas(options, true)
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const bytesPerLine = 90
   const lines: Uint8Array[] = []
@@ -210,6 +192,63 @@ export function renderLabelStream(options: {
   }
 
   return { stream: encodeCompressedLines(lines), rasterCount: lines.length }
+}
+
+/**
+ * PNG of the label as it lies on the tape (tape width across, label length
+ * down), for printing through the browser's own print dialog (AirPrint) when
+ * the bridge cannot be reached. Same pixels as the raster job, minus the
+ * black/white threshold: the printer driver does its own dithering.
+ */
+export function renderLabelPrintImage(options: {
+  payload: LabelPayload
+  label: LabelSettings
+  timezone: string
+  mediaWidthMm: number
+  labelLengthMm: number
+}): Promise<Blob> {
+  const { canvas } = drawTapeCanvas(options, false)
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png')
+  )
+}
+
+/**
+ * A canvas `printableDots` wide and `lengthDots` tall with the label drawn
+ * rotated 90° into it, so every canvas row is one line across the tape.
+ */
+function drawTapeCanvas(
+  options: {
+    payload: LabelPayload
+    label: LabelSettings
+    timezone: string
+    mediaWidthMm: number
+    labelLengthMm: number
+  },
+  willReadFrequently: boolean
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const { printableDots } = mediaSpec(options.mediaWidthMm)
+  const lengthDots = Math.max(100, mmToDots(options.labelLengthMm))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = printableDots
+  canvas.height = lengthDots
+
+  const ctx = canvas.getContext('2d', { willReadFrequently })
+  if (!ctx) throw new Error('Canvas 2D context unavailable')
+
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  // (u, v) in readable coordinates lands at (tapeDots - v, u) on the canvas:
+  // a true 90° rotation, so nothing comes out mirrored.
+  ctx.save()
+  ctx.translate(printableDots, 0)
+  ctx.rotate(Math.PI / 2)
+  drawLabel(ctx, lengthDots, printableDots, options.payload, options.label, options.timezone)
+  ctx.restore()
+
+  return { canvas, ctx }
 }
 
 /** Data URL of the label in readable orientation, for on-screen previews. */
