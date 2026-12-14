@@ -199,7 +199,7 @@ export default function SearchScreen() {
                         오늘 체크인됨
                       </span>
                     )}
-                    {student.allergies && <span className="chip chipWarn">알레르기</span>}
+                    {student.allergies && <span className="chip chipWarn">알러지</span>}
                     {student.guardian_phone && <span>{student.guardian_phone}</span>}
                   </span>
                 </span>

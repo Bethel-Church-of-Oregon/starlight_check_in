@@ -281,7 +281,7 @@ function NewStudentForm() {
               size={16}
               style={{ transform: showMore ? 'rotate(0deg)' : 'rotate(-90deg)' }}
             />
-            {showMore ? '추가 정보 접기' : '추가 정보 입력 (보호자, 알레르기 등)'}
+            {showMore ? '추가 정보 접기' : '추가 정보 입력 (보호자, 알러지 등)'}
           </button>
 
           {showMore && (
@@ -327,7 +327,7 @@ function NewStudentForm() {
               </h2>
               <div className="fieldGrid">
                 <div className="field">
-                  <label htmlFor="allergies">알레르기</label>
+                  <label htmlFor="allergies">알러지</label>
                   <input
                     id="allergies"
                     value={form.allergies}

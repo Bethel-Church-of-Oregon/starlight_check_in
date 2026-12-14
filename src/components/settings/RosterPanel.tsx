@@ -130,7 +130,7 @@ export default function RosterPanel() {
                   <td>{student.guardian_name ?? '—'}</td>
                   <td>{student.guardian_phone ?? '—'}</td>
                   <td>
-                    {student.allergies && <span className="chip chipWarn">알레르기</span>}
+                    {student.allergies && <span className="chip chipWarn">알러지</span>}
                     {!student.active && <span className="chip">비활성</span>}
                   </td>
                   <td>
@@ -302,7 +302,7 @@ function EditStudentDialog({
               <input value={form.guardianPhoneAlt} onChange={(e) => set('guardianPhoneAlt', e.target.value)} />
             </div>
             <div className="field">
-              <label>알레르기</label>
+              <label>알러지</label>
               <input value={form.allergies} onChange={(e) => set('allergies', e.target.value)} />
             </div>
           </div>

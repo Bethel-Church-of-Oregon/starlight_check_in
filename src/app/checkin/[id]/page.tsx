@@ -346,7 +346,7 @@ export default function CheckInScreen() {
                       </span>
                     )}
                     {student.allergies && (
-                      <span className="chip chipWarn">알레르기: {student.allergies}</span>
+                      <span className="chip chipWarn">알러지: {student.allergies}</span>
                     )}
                     {student.medical_notes && (
                       <span className="chip chipWarn">{student.medical_notes}</span>
