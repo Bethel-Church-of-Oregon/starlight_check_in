@@ -9,7 +9,7 @@
 # or, from a copied bridge/ folder:  ./install.sh
 #
 # It installs Node.js (if needed), puts the bridge in ~/starlight-bridge,
-# asks for the printer's IP, issues an HTTPS certificate, registers a systemd
+# asks for the printers' IPs, issues an HTTPS certificate, registers a systemd
 # service that starts on boot, checks the printer, and prints the two values
 # to enter in the app (bridge address + key).
 #
@@ -17,7 +17,8 @@
 # ask to change them, and updates bridge.mjs to the latest version.
 #
 # Non-interactive use (every prompt has an environment variable):
-#   PRINTER_HOST=192.168.1.50  BRIDGE_IP=192.168.1.60  BRIDGE_PORT=9443
+#   PRINTER_HOST=192.168.1.50,192.168.1.51 (one or more, comma-separated)
+#   BRIDGE_IP=192.168.1.60  BRIDGE_PORT=9443
 #   BRIDGE_ORIGINS=https://starlight-check-in.vercel.app  BRIDGE_KEY=...
 #   CERT_MODE=self|skip|keep   ASSUME_YES=1   INSTALL_DIR=~/starlight-bridge
 #   BRIDGE_REF=main            NO_SYSTEMD=1 (containers/tests only)
@@ -165,13 +166,15 @@ if [ -f "$CONFIG" ]; then
   eval "$(node -e '
     const c = require(process.argv[1])
     const q = (s) => "\x27" + String(s ?? "").replace(/\x27/g, "\x27\\\x27\x27") + "\x27"
-    console.log(`OLD_PRINTER=${q(c.printerHost)}; OLD_PORT=${q(c.port)}; OLD_KEY=${q(c.key)}`)
+    const hosts = Array.isArray(c.printers) ? c.printers.map((p) => p.host) : [c.printerHost].filter(Boolean)
+    console.log(`OLD_PRINTER=${q(hosts.join(","))}; OLD_PORT=${q(c.port)}; OLD_KEY=${q(c.key)}`)
     console.log(`OLD_ORIGINS=${q((c.allowedOrigins || []).join(","))}`)
   ' "$CONFIG")"
   echo "  기존 설정:"
   node -e '
     const c = require(process.argv[1])
-    console.log(`    프린터 IP     ${c.printerHost}`)
+    const printers = Array.isArray(c.printers) ? c.printers : [{ id: "1", name: "프린터 1", host: c.printerHost }]
+    for (const p of printers) console.log(`    프린터        [${p.id}] ${p.name || ""} ${p.host}`)
     console.log(`    포트          ${c.port}`)
     console.log(`    허용된 앱     ${(c.allowedOrigins || []).join(", ") || "(모두)"}`)
   ' "$CONFIG"
@@ -182,11 +185,17 @@ if [ "$KEEP_CONFIG" = 1 ]; then
   PRINTER_HOST="$OLD_PRINTER" BRIDGE_PORT="$OLD_PORT" BRIDGE_KEY="$OLD_KEY" BRIDGE_ORIGINS="$OLD_ORIGINS"
   ok "기존 설정 유지"
 else
+  echo "  프린터가 여러 대면 IP를 쉼표로 구분해 모두 넣습니다 (예: 192.168.1.50,192.168.1.51)."
   while :; do
     ask PRINTER_HOST "프린터 IP (프린터 메뉴 → WLAN/유선 LAN → IP 주소)" "$OLD_PRINTER"
-    valid_ipv4 "$PRINTER_HOST" && break
-    [ "$INTERACTIVE" = 1 ] || die "PRINTER_HOST 가 올바른 IPv4 주소가 아닙니다: '${PRINTER_HOST}'"
-    warn "IPv4 주소 형식이 아닙니다 (예: 192.168.1.50)"; PRINTER_HOST=""
+    PRINTER_HOST="$(printf '%s' "$PRINTER_HOST" | tr -d ' ')"
+    bad=""
+    IFS=',' read -r -a hosts <<< "$PRINTER_HOST"
+    [ ${#hosts[@]} -gt 0 ] || bad="(비어 있음)"
+    for h in "${hosts[@]}"; do valid_ipv4 "$h" || bad="$h"; done
+    [ -z "$bad" ] && break
+    [ "$INTERACTIVE" = 1 ] || die "PRINTER_HOST 에 올바르지 않은 IPv4 주소가 있습니다: '${bad}'"
+    warn "IPv4 주소 형식이 아닙니다: $bad (예: 192.168.1.50)"; PRINTER_HOST=""
   done
   ask BRIDGE_ORIGINS "앱 주소 (쉼표로 여러 개)" "${OLD_ORIGINS:-$DEFAULT_ORIGINS}"
   ask BRIDGE_PORT "브릿지 포트" "${OLD_PORT:-9443}"
@@ -194,12 +203,15 @@ else
   BRIDGE_KEY="${BRIDGE_KEY:-${OLD_KEY:-$(openssl rand -hex 24)}}"
 fi
 
-# Reachability is informative only — the printer may simply be switched off.
-if timeout 3 bash -c "exec 3<>/dev/tcp/$PRINTER_HOST/9100" 2>/dev/null; then
-  ok "프린터 $PRINTER_HOST:9100 에 연결됨"
-else
-  warn "프린터 $PRINTER_HOST:9100 에 연결되지 않습니다 — 전원과 IP를 확인해 주세요 (설치는 계속합니다)"
-fi
+# Reachability is informative only — a printer may simply be switched off.
+IFS=',' read -r -a hosts <<< "$PRINTER_HOST"
+for h in "${hosts[@]}"; do
+  if timeout 3 bash -c "exec 3<>/dev/tcp/$h/9100" 2>/dev/null; then
+    ok "프린터 $h:9100 에 연결됨"
+  else
+    warn "프린터 $h:9100 에 연결되지 않습니다 — 전원과 IP를 확인해 주세요 (설치는 계속합니다)"
+  fi
+done
 
 # --- 4. HTTPS certificate --------------------------------------------------
 step "HTTPS 인증서"
@@ -250,17 +262,41 @@ esac
 
 # --- write config.json (node handles quoting) --------------------------------
 # Values go in as arguments, not environment: sudo -u resets the environment.
+# Printers are matched to the old config by IP, so one that stays keeps its id
+# and name: each iPad remembers its printer by id (Settings → 프린터).
 as_user node -e '
   const fs = require("fs")
-  const [file, printerHost, port, key, originList] = process.argv.slice(1)
+  const [file, hostList, port, key, originList] = process.argv.slice(1)
   const origins = originList.split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean)
+  let old = []
+  try {
+    const c = JSON.parse(fs.readFileSync(file, "utf8"))
+    old = Array.isArray(c.printers) ? c.printers : c.printerHost ? [{ id: "1", host: c.printerHost }] : []
+  } catch {}
+  const used = new Set()
+  const printers = hostList.split(",").map((s) => s.trim()).filter(Boolean).map((host) => {
+    const kept = old.find((p) => p.host === host && !used.has(String(p.id)))
+    if (kept) {
+      used.add(String(kept.id))
+      return { id: String(kept.id), name: kept.name || `프린터 ${kept.id}`, host }
+    }
+    return { host }
+  })
+  let next = 1
+  for (const p of printers) {
+    if (p.id) continue
+    while (used.has(String(next))) next++
+    p.id = String(next)
+    p.name = `프린터 ${next}`
+    used.add(p.id)
+  }
   const config = {
     port: Number(port) || 9443,
     certFile: "certs/bridge.crt",
     keyFile: "certs/bridge.key",
     key,
     allowedOrigins: origins,
-    printerHost,
+    printers: printers.map(({ id, name, host }) => ({ id, name, host })),
     printerPort: 9100,
     preflightStatus: true,
   }

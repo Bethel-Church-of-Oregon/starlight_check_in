@@ -126,7 +126,8 @@ await t('status reports the printer and the loaded tape', async () => {
   assert.strictEqual(body.ok, true)
   assert.strictEqual(body.mediaWidthMm, 62)
   assert.strictEqual(body.mediaType, 'continuous')
-  assert.deepStrictEqual(body.printer, { host: '127.0.0.1', port: PRINTER_PORT })
+  assert.deepStrictEqual(body.printer, { id: '1', name: '프린터 1', host: '127.0.0.1', port: PRINTER_PORT })
+  assert.deepStrictEqual(body.printers, [body.printer], 'a single PRINTER_HOST is printer "1"')
 })
 
 await t('a valid job reaches the printer byte-for-byte', async () => {
@@ -247,6 +248,116 @@ await t('an unreachable printer fails fast with 502', async () => {
 })
 
 await bridge.stop()
+
+// ==========================================================================
+console.log('\nbridge (two printers)\n')
+
+const PORT_A = 19111
+const PORT_B = 19112
+const printerA = await startFakePrinter(PORT_A)
+const printerB = await startFakePrinter(PORT_B)
+bridge = await startBridge({
+  PRINTER_HOST: '',
+  PRINTERS: JSON.stringify([
+    { id: 'a', name: '입구', host: '127.0.0.1', port: PORT_A },
+    { id: 'b', name: '안쪽', host: '127.0.0.1', port: PORT_B },
+  ]),
+})
+
+await t('the open health check lists printer names but no addresses', async () => {
+  const body = await (await fetch(`${base}/`)).json()
+  assert.deepStrictEqual(body.printers, [
+    { id: 'a', name: '입구' },
+    { id: 'b', name: '안쪽' },
+  ])
+})
+
+await t('?printer= sends the job to that printer only', async () => {
+  const job = makeJob()
+  const response = await fetch(`${base}/print?printer=b`, {
+    method: 'POST',
+    headers: withKey({ 'Content-Type': 'application/octet-stream' }),
+    body: job,
+  })
+  assert.strictEqual(response.status, 200)
+  assert.strictEqual((await response.json()).printer, 'b')
+  assert.strictEqual(printerA.jobs.length, 0)
+  assert.strictEqual(printerB.jobs.length, 1)
+  assert.ok(printerB.jobs[0].equals(job))
+  assert.ok(bridge.log().includes('[안쪽]'), 'the log names the printer')
+})
+
+await t('without ?printer= the first printer prints (older app versions)', async () => {
+  const result = await print(makeJob())
+  assert.strictEqual(result.status, 200)
+  assert.strictEqual(printerA.jobs.length, 1)
+  assert.strictEqual(printerB.jobs.length, 1)
+})
+
+await t('an unknown printer is refused with 404 and nothing prints', async () => {
+  const response = await fetch(`${base}/print?printer=zzz`, {
+    method: 'POST',
+    headers: withKey({ 'Content-Type': 'application/octet-stream' }),
+    body: makeJob(),
+  })
+  assert.strictEqual(response.status, 404)
+  assert.match((await response.json()).error, /zzz/)
+  assert.strictEqual(printerA.jobs.length + printerB.jobs.length, 2)
+})
+
+await t('status is per printer and always lists every printer', async () => {
+  const b = await (await fetch(`${base}/status?printer=b`, { headers: withKey() })).json()
+  assert.strictEqual(b.reachable, true)
+  assert.strictEqual(b.printer.id, 'b')
+  assert.strictEqual(b.printer.port, PORT_B)
+  assert.deepStrictEqual(b.printers.map((p) => p.id), ['a', 'b'])
+
+  const missing = await (await fetch(`${base}/status?printer=zzz`, { headers: withKey() })).json()
+  assert.strictEqual(missing.reachable, false)
+  assert.strictEqual(missing.printer, null)
+  assert.deepStrictEqual(missing.printers.map((p) => p.id), ['a', 'b'], 'still offered to pick from')
+})
+
+await t('one printer being down does not hold up the other', async () => {
+  await printerA.close()
+  const [down, up] = await Promise.all([
+    fetch(`${base}/print?printer=a`, {
+      method: 'POST',
+      headers: withKey({ 'Content-Type': 'application/octet-stream' }),
+      body: makeJob(),
+    }),
+    fetch(`${base}/print?printer=b`, {
+      method: 'POST',
+      headers: withKey({ 'Content-Type': 'application/octet-stream' }),
+      body: makeJob(),
+    }),
+  ])
+  assert.strictEqual(down.status, 502)
+  assert.strictEqual(up.status, 200)
+  assert.strictEqual(printerB.jobs.length, 2)
+})
+
+await printerB.close()
+await bridge.stop()
+
+await t('a config with a duplicate printer id refuses to start', async () => {
+  const child = spawn(process.execPath, ['bridge/bridge.mjs'], {
+    env: {
+      ...process.env,
+      BRIDGE_CONFIG: '/nonexistent/config.json',
+      BRIDGE_PORT: String(BRIDGE_PORT),
+      PRINTERS: JSON.stringify([
+        { id: '1', host: '127.0.0.1' },
+        { id: '1', host: '127.0.0.2' },
+      ]),
+    },
+  })
+  let out = ''
+  child.stderr.on('data', (d) => (out += d))
+  const code = await new Promise((resolve) => child.on('exit', resolve))
+  assert.strictEqual(code, 1)
+  assert.match(out, /used twice/)
+})
 
 // ==========================================================================
 console.log('\nbridge (HTTPS mode, certificate from make-cert.sh)\n')

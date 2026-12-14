@@ -2,12 +2,17 @@
 /**
  * Bethel Starlight — print bridge (Raspberry Pi)
  * =================================================================
- * Sits on the same LAN as the Brother QL-820NWBc. When a volunteer presses
- * "Check in", the iPad renders the label, assembles the Brother raster job
- * itself, and POSTs the bytes straight here. The bridge writes them to the
- * printer's raw port (9100) and answers with the printer's actual status.
+ * Sits on the same LAN as the Brother QL-820NWBc label printers. When a
+ * volunteer presses "Check in", the iPad renders the label, assembles the
+ * Brother raster job itself, and POSTs the bytes straight here. The bridge
+ * writes them to the chosen printer's raw port (9100) and answers with that
+ * printer's actual status.
  *
- *   iPad ──HTTPS (LAN)──▶ bridge ──TCP 9100──▶ QL-820NWBc
+ *   iPad ──HTTPS (LAN)──▶ bridge ──TCP 9100──▶ QL-820NWBc (one or more)
+ *
+ * One bridge serves several printers. Each iPad picks its own on the
+ * Settings screen and sends `?printer=<id>`; without it the first printer
+ * in the config is used, which is how a single-printer setup works.
  *
  * Why HTTPS: the iPad loads the app from the cloud over HTTPS, and Safari
  * refuses to let an HTTPS page call a plain-http LAN address. The bridge
@@ -20,7 +25,7 @@
  * Zero dependencies. Node 18+.
  *
  *   node bridge.mjs             # serve
- *   node bridge.mjs --status    # ask the printer how it is doing, then exit
+ *   node bridge.mjs --status    # ask every printer how it is doing, then exit
  *
  * Configuration: environment variables, then bridge/config.json.
  */
@@ -32,7 +37,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
 
-const VERSION = '2.0.0'
+const VERSION = '2.1.0'
 const here = dirname(fileURLToPath(import.meta.url))
 
 const fileConfig = (() => {
@@ -55,6 +60,58 @@ const list = (value) =>
         .map((s) => s.trim())
         .filter(Boolean)
 
+const fail = (message) => {
+  console.error(message)
+  process.exit(1)
+}
+
+/**
+ * The printers this bridge drives, in config order. Accepted forms, first
+ * match wins:
+ *   PRINTERS='[{"id":"1","name":"…","host":"192.168.1.50"}]'   (environment, JSON)
+ *   PRINTER_HOST=192.168.1.50                                   (environment, one printer)
+ *   "printers": [{ "id": "1", "name": "…", "host": "…" }, …]    (config.json)
+ *   "printerHost": "192.168.1.50"                               (config.json, one printer)
+ */
+function loadPrinters() {
+  const defaultPort = Number(pick('PRINTER_PORT', 'printerPort', 9100))
+  let raw
+  if (process.env.PRINTERS) {
+    try {
+      raw = JSON.parse(process.env.PRINTERS)
+    } catch (error) {
+      fail(`PRINTERS is not valid JSON: ${error.message}`)
+    }
+  } else if (process.env.PRINTER_HOST) {
+    raw = [{ host: process.env.PRINTER_HOST }]
+  } else if (Array.isArray(fileConfig.printers)) {
+    raw = fileConfig.printers
+  } else if (fileConfig.printerHost) {
+    raw = [{ host: fileConfig.printerHost }]
+  } else {
+    raw = []
+  }
+  if (!Array.isArray(raw)) fail('printers must be a list')
+
+  const seen = new Set()
+  return raw.map((entry, index) => {
+    const id = String(entry?.id ?? index + 1).trim()
+    const host = String(entry?.host ?? '').trim()
+    if (!id) fail(`printers[${index}] has an empty id`)
+    if (!host) fail(`printers[${index}] (id "${id}") has no host`)
+    if (seen.has(id)) fail(`printers: id "${id}" is used twice`)
+    seen.add(id)
+    return {
+      id,
+      name: String(entry?.name ?? '').trim() || `프린터 ${id}`,
+      host,
+      port: Number(entry?.port ?? defaultPort),
+      // Each printer takes one connection at a time; see exclusive().
+      lane: Promise.resolve(),
+    }
+  })
+}
+
 const config = {
   port: Number(pick('BRIDGE_PORT', 'port', 9443)),
   certFile: pick('BRIDGE_CERT', 'certFile', ''),
@@ -65,8 +122,7 @@ const config = {
   key: pick('BRIDGE_KEY', 'key', ''),
   /** Browser origins allowed to call the bridge. Empty allows any origin. */
   allowedOrigins: list(pick('BRIDGE_ALLOWED_ORIGINS', 'allowedOrigins', '')),
-  printerHost: pick('PRINTER_HOST', 'printerHost', ''),
-  printerPort: Number(pick('PRINTER_PORT', 'printerPort', 9100)),
+  printers: loadPrinters(),
   connectTimeoutMs: Number(pick('CONNECT_TIMEOUT_MS', 'connectTimeoutMs', 5000)),
   writeTimeoutMs: Number(pick('WRITE_TIMEOUT_MS', 'writeTimeoutMs', 20000)),
   preflightStatus: String(pick('PREFLIGHT_STATUS', 'preflightStatus', true)) !== 'false',
@@ -80,12 +136,18 @@ const stamp = () => new Date().toLocaleTimeString()
 // Printer transport
 // --------------------------------------------------------------------------
 
-/** Opens a socket to the printer, hands it to `run`, always cleans up. */
-function withPrinter(run) {
-  const { printerHost: host, printerPort: port } = config
-  return new Promise((resolvePromise, reject) => {
-    if (!host) return reject(new Error('브릿지에 프린터 IP가 설정되지 않았습니다 (config.json 의 printerHost)'))
+/** Public description of a printer (no lane). */
+const describePrinter = (printer) => ({
+  id: printer.id,
+  name: printer.name,
+  host: printer.host,
+  port: printer.port,
+})
 
+/** Opens a socket to the printer, hands it to `run`, always cleans up. */
+function withPrinter(printer, run) {
+  const { host, port } = printer
+  return new Promise((resolvePromise, reject) => {
     const socket = net.createConnection({ host, port })
     let settled = false
     const finish = (error, value) => {
@@ -112,8 +174,9 @@ function withPrinter(run) {
  * Brother's status request (ESC i S) returns a 32-byte block. Reading it before
  * a job turns "nothing came out of the printer" into an actual reason.
  */
-function requestStatus() {
+function requestStatus(printer) {
   return withPrinter(
+    printer,
     (socket) =>
       new Promise((done) => {
         const chunks = []
@@ -168,9 +231,9 @@ export function describeStatus(block) {
 /** A printer error the volunteer must act on, as opposed to a transport hiccup. */
 class PrinterError extends Error {}
 
-async function printJob(payload) {
+async function printJob(printer, payload) {
   if (config.preflightStatus) {
-    const status = describeStatus(await requestStatus())
+    const status = describeStatus(await requestStatus(printer))
     if (!status.ok) throw new PrinterError(status.messages.join(' / '))
     if (!status.unknown && status.mediaWidthMm === 0) {
       throw new PrinterError('용지 폭을 인식하지 못했습니다 — 롤을 다시 넣어 주세요')
@@ -178,6 +241,7 @@ async function printJob(payload) {
   }
 
   await withPrinter(
+    printer,
     (socket) =>
       new Promise((done, reject) => {
         socket.write(payload, (error) => {
@@ -193,15 +257,32 @@ async function printJob(payload) {
 }
 
 /**
- * The printer takes one connection at a time. Two iPads checking kids in at the
- * same moment must not interleave their raster streams, so everything that
- * touches the printer goes through this one-at-a-time lane.
+ * A printer takes one connection at a time. Two iPads sending to the same
+ * printer at the same moment must not interleave their raster streams, so
+ * everything that touches a printer goes through that printer's own
+ * one-at-a-time lane. Different printers have different lanes and print in
+ * parallel.
  */
-let lane = Promise.resolve()
-function exclusive(task) {
-  const run = lane.then(task, task)
-  lane = run.catch(() => {})
+function exclusive(printer, task) {
+  const run = printer.lane.then(task, task)
+  printer.lane = run.catch(() => {})
   return run
+}
+
+/**
+ * The printer a request asks for with `?printer=<id>`, or the first one when
+ * it does not ask. `{ error }` when there is no such printer.
+ */
+function choosePrinter(url) {
+  const wanted = url.searchParams.get('printer')
+  if (config.printers.length === 0) {
+    return { error: '브릿지에 프린터가 설정되지 않았습니다 (config.json 의 printers)' }
+  }
+  if (!wanted) return { printer: config.printers[0] }
+  const printer = config.printers.find((p) => p.id === wanted)
+  return printer
+    ? { printer }
+    : { error: `브릿지에 "${wanted}" 프린터가 없습니다 — 세팅에서 이 아이패드의 프린터를 다시 골라 주세요` }
 }
 
 // --------------------------------------------------------------------------
@@ -294,7 +375,9 @@ async function handle(request, response) {
       ok: true,
       service: 'starlight-print-bridge',
       version: VERSION,
-      printerConfigured: Boolean(config.printerHost),
+      printerConfigured: config.printers.length > 0,
+      // Names only: printer addresses stay behind the key.
+      printers: config.printers.map(({ id, name }) => ({ id, name })),
       caAvailable: existsSync(resolve(here, config.caFile)),
     })
   }
@@ -324,12 +407,27 @@ async function handle(request, response) {
   }
 
   if (request.method === 'GET' && url.pathname === '/status') {
+    // Always lists every printer, so the Settings screen can offer them even
+    // when the one this iPad asked for is missing or down.
+    const printers = config.printers.map(describePrinter)
+    const { printer, error } = choosePrinter(url)
+    if (!printer) {
+      return send(response, request, 200, {
+        ok: false,
+        reachable: false,
+        printer: null,
+        printers,
+        messages: [error],
+        version: VERSION,
+      })
+    }
     try {
-      const status = describeStatus(await exclusive(requestStatus))
+      const status = describeStatus(await exclusive(printer, () => requestStatus(printer)))
       return send(response, request, 200, {
         ok: status.ok,
         reachable: true,
-        printer: { host: config.printerHost, port: config.printerPort },
+        printer: describePrinter(printer),
+        printers,
         ...status,
         version: VERSION,
       })
@@ -337,7 +435,8 @@ async function handle(request, response) {
       return send(response, request, 200, {
         ok: false,
         reachable: false,
-        printer: { host: config.printerHost, port: config.printerPort },
+        printer: describePrinter(printer),
+        printers,
         messages: [error.message],
         version: VERSION,
       })
@@ -345,6 +444,11 @@ async function handle(request, response) {
   }
 
   if (request.method === 'POST' && url.pathname === '/print') {
+    const { printer, error: notFound } = choosePrinter(url)
+    if (!printer) {
+      return send(response, request, 404, { ok: false, error: notFound })
+    }
+
     let payload
     try {
       payload = await readBody(request, config.maxJobBytes)
@@ -364,12 +468,14 @@ async function handle(request, response) {
     label = label.slice(0, 80)
     const started = Date.now()
     try {
-      await exclusive(() => printJob(payload))
+      await exclusive(printer, () => printJob(printer, payload))
       const ms = Date.now() - started
-      console.log(`${stamp()}  ✓ ${label || 'label'} (${(payload.length / 1024).toFixed(1)} KB, ${ms} ms)`)
-      return send(response, request, 200, { ok: true, bytes: payload.length, ms })
+      console.log(
+        `${stamp()}  ✓ [${printer.name}] ${label || 'label'} (${(payload.length / 1024).toFixed(1)} KB, ${ms} ms)`
+      )
+      return send(response, request, 200, { ok: true, printer: printer.id, bytes: payload.length, ms })
     } catch (error) {
-      console.error(`${stamp()}  ✗ ${label || 'label'}: ${error.message}`)
+      console.error(`${stamp()}  ✗ [${printer.name}] ${label || 'label'}: ${error.message}`)
       // 409: the printer needs a person (paper, cover). 502: we could not reach it.
       const status = error instanceof PrinterError ? 409 : 502
       return send(response, request, status, { ok: false, error: error.message })
@@ -391,19 +497,27 @@ function loadTls() {
 
 async function main() {
   if (args.includes('--status')) {
-    console.log(`Asking ${config.printerHost || '(printerHost 미설정)'}:${config.printerPort} for status…`)
-    try {
-      const status = describeStatus(await requestStatus())
-      if (status.unknown) console.log('프린터가 상태를 보고하지 않았습니다 (연결은 성공). 인쇄는 가능할 수 있습니다.')
-      else {
-        console.log(`  용지: ${status.mediaWidthMm} mm ${status.mediaType}`)
-        console.log(status.ok ? '  상태: 정상' : `  오류: ${status.messages.join(' / ')}`)
-      }
-      process.exit(status.ok ? 0 : 1)
-    } catch (error) {
-      console.error(`  ${error.message}`)
+    if (config.printers.length === 0) {
+      console.error('프린터가 설정되지 않았습니다 (config.json 의 printers)')
       process.exit(1)
     }
+    let allOk = true
+    for (const printer of config.printers) {
+      console.log(`[${printer.id}] ${printer.name} — ${printer.host}:${printer.port}`)
+      try {
+        const status = describeStatus(await requestStatus(printer))
+        if (status.unknown) console.log('  프린터가 상태를 보고하지 않았습니다 (연결은 성공). 인쇄는 가능할 수 있습니다.')
+        else {
+          console.log(`  용지: ${status.mediaWidthMm} mm ${status.mediaType}`)
+          console.log(status.ok ? '  상태: 정상' : `  오류: ${status.messages.join(' / ')}`)
+        }
+        allOk &&= status.ok
+      } catch (error) {
+        console.error(`  ${error.message}`)
+        allOk = false
+      }
+    }
+    process.exit(allOk ? 0 : 1)
   }
 
   const useTls = Boolean(config.certFile && config.keyFile)
@@ -439,7 +553,10 @@ async function main() {
   server.listen(config.port, () => {
     console.log(`Bethel Starlight print bridge v${VERSION}`)
     console.log(`  listen   ${useTls ? 'https' : 'http'}://0.0.0.0:${config.port}`)
-    console.log(`  printer  ${config.printerHost || '(미설정)'}:${config.printerPort}`)
+    if (config.printers.length === 0) console.log('  printer  (미설정)')
+    for (const printer of config.printers) {
+      console.log(`  printer  [${printer.id}] ${printer.name} — ${printer.host}:${printer.port}`)
+    }
     console.log(`  key      ${config.key ? '설정됨' : '없음 (누구나 인쇄 가능)'}`)
     console.log(
       `  origins  ${config.allowedOrigins.length ? config.allowedOrigins.join(', ') : '(모두 허용)'}\n`
