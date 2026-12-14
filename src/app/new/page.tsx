@@ -196,7 +196,6 @@ function NewStudentForm() {
                 value={form.koreanName}
                 onChange={(event) => set('koreanName', event.target.value)}
                 autoComplete="off"
-                placeholder="김민준"
               />
             </div>
 
@@ -208,7 +207,6 @@ function NewStudentForm() {
                 onChange={(event) => set('englishFirstName', event.target.value)}
                 autoComplete="off"
                 autoCapitalize="words"
-                placeholder="Minjun"
               />
             </div>
 
@@ -220,7 +218,6 @@ function NewStudentForm() {
                 onChange={(event) => set('englishLastName', event.target.value)}
                 autoComplete="off"
                 autoCapitalize="words"
-                placeholder="Kim"
               />
             </div>
 
