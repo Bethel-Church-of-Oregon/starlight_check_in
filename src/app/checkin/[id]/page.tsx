@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Avatar, { displayName } from '@/components/Avatar'
 import { AlertIcon, ArrowLeftIcon, CheckIcon, PrinterIcon } from '@/components/icons'
 import { useApp } from '@/components/app-context'
+import { getDevicePrinter } from '@/lib/device-printer'
 import { randomCheckInMessage } from '@/lib/messages'
 import {
   PrintError,
@@ -54,7 +55,15 @@ export default function CheckInScreen() {
   const [printError, setPrintError] = useState<string | null>(null)
   const [returnSeconds, setReturnSeconds] = useState<number | null>(null)
   /** The assembled job, kept so "다시 인쇄" resends the exact same label. */
-  const lastJob = useRef<{ bytes: Uint8Array; printer: PrinterSettings; label: string } | null>(null)
+  const lastJob = useRef<{
+    bytes: Uint8Array
+    printer: PrinterSettings
+    label: string
+    /** This iPad's printer on the bridge (Settings → 프린터); null = the first. */
+    printerId: string | null
+  } | null>(null)
+  /** Shown as "<name>에서 인쇄 완료" when the bridge has more than one printer. */
+  const [printerName, setPrinterName] = useState<string | null>(null)
   /** What the label was made from, for drawing it again for AirPrint. */
   const lastArgs = useRef<PrintArgs | null>(null)
   /** The AirPrint sheet is in the page and the button can print right away. */
@@ -122,7 +131,7 @@ export default function CheckInScreen() {
     setPrintPhase('sending')
     setPrintError(null)
     try {
-      await sendToBridge(job.printer, job.bytes, job.label)
+      await sendToBridge(job.printer, job.bytes, job.label, job.printerId)
       setPrintPhase('done')
     } catch (err) {
       setPrintError(err instanceof Error ? err.message : '인쇄에 실패했습니다.')
@@ -150,10 +159,13 @@ export default function CheckInScreen() {
           timezone: args.timezone,
         })
         const name = args.labelPayload.koreanName ?? args.labelPayload.englishName ?? ''
+        const devicePrinter = getDevicePrinter()
+        setPrinterName(devicePrinter?.name ?? null)
         lastJob.current = {
           bytes,
           printer: args.printer,
           label: `${name} ${args.labelPayload.securityCode}`.trim(),
+          printerId: devicePrinter?.id ?? null,
         }
       } catch (err) {
         setPrintError(err instanceof PrintError ? err.message : '이름표를 만들지 못했습니다.')
@@ -243,7 +255,7 @@ export default function CheckInScreen() {
 
         <div className="confirmStatus" role="status">
           <PrinterIcon size={18} />
-          <span>{printStatusText(printPhase, printError)}</span>
+          <span>{printStatusText(printPhase, printError, printerName)}</span>
         </div>
 
         {printPhase === 'fallback' ? (
@@ -378,15 +390,15 @@ export default function CheckInScreen() {
   )
 }
 
-function printStatusText(phase: PrintPhase, error: string | null): string {
+function printStatusText(phase: PrintPhase, error: string | null, printerName: string | null): string {
   switch (phase) {
     case 'idle':
     case 'rendering':
       return '이름표 준비 중…'
     case 'sending':
-      return '이름표 인쇄 중…'
+      return printerName ? `${printerName}에서 이름표 인쇄 중…` : '이름표 인쇄 중…'
     case 'done':
-      return '이름표 인쇄 완료'
+      return printerName ? `${printerName}에서 이름표 인쇄 완료` : '이름표 인쇄 완료'
     case 'skipped':
       return '인쇄가 꺼져 있습니다'
     case 'failed':

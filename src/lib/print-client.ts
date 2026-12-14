@@ -15,6 +15,14 @@ import { mmToDots, renderLabelPrintImage, renderLabelStream, waitForFonts } from
 import { mediaSpec } from './raster'
 import type { LabelPayload, LabelSettings, PrinterSettings } from './types'
 
+/** One of the printers the bridge drives (from its config.json). */
+export interface BridgePrinter {
+  id: string
+  name: string
+  host: string
+  port: number
+}
+
 export interface BridgeStatus {
   /** The bridge answered at all. */
   bridgeReachable: boolean
@@ -26,6 +34,10 @@ export interface BridgeStatus {
   mediaWidthMm?: number
   mediaType?: string
   printerHost?: string
+  /** The printer this status is about; absent when it does not exist. */
+  printer?: BridgePrinter
+  /** Every printer the bridge drives, for choosing this iPad's printer. */
+  printers: BridgePrinter[]
 }
 
 export class PrintError extends Error {
@@ -51,6 +63,19 @@ export function bridgeConfigured(printer: Pick<PrinterSettings, 'bridgeUrl'>): b
 
 function bridgeBase(printer: Pick<PrinterSettings, 'bridgeUrl'>): string {
   return printer.bridgeUrl.trim().replace(/\/+$/, '')
+}
+
+/**
+ * `path` on the bridge, aimed at one of its printers. No printer id means
+ * the bridge's first printer.
+ */
+function bridgeUrl(
+  printer: Pick<PrinterSettings, 'bridgeUrl'>,
+  path: string,
+  printerId?: string | null
+): string {
+  const query = printerId ? `?printer=${encodeURIComponent(printerId)}` : ''
+  return `${bridgeBase(printer)}${path}${query}`
 }
 
 /** Render + assemble a complete Brother job for one label. */
@@ -88,7 +113,8 @@ export async function buildLabelJob(options: {
 export async function sendToBridge(
   printer: Pick<PrinterSettings, 'bridgeUrl' | 'bridgeKey'>,
   job: Uint8Array,
-  label = ''
+  label = '',
+  printerId?: string | null
 ): Promise<void> {
   if (!bridgeConfigured(printer)) {
     throw new PrintError('프린트 브릿지 주소가 설정되지 않았습니다 (세팅 → 프린터)', true, true)
@@ -96,7 +122,7 @@ export async function sendToBridge(
 
   let response: Response
   try {
-    response = await fetch(`${bridgeBase(printer)}/print`, {
+    response = await fetch(bridgeUrl(printer, '/print', printerId), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
@@ -122,18 +148,21 @@ export async function sendToBridge(
 
   const body = await response.json().catch(() => ({}) as { error?: string })
   const message = body.error ?? `브릿지 오류 (${response.status})`
-  throw new PrintError(message, response.status === 409 || response.status === 401)
+  // 409: paper/cover. 401: wrong key. 404: this iPad's printer is not on the
+  // bridge any more. All need a person; a 502 (printer unreachable) may not.
+  throw new PrintError(message, [401, 404, 409].includes(response.status))
 }
 
 /** Ask the bridge how the printer is doing. Never throws. */
 export async function fetchBridgeStatus(
-  printer: Pick<PrinterSettings, 'bridgeUrl' | 'bridgeKey'>
+  printer: Pick<PrinterSettings, 'bridgeUrl' | 'bridgeKey'>,
+  printerId?: string | null
 ): Promise<BridgeStatus> {
   if (!bridgeConfigured(printer)) {
-    return { bridgeReachable: false, printerReachable: false, ok: false, messages: [] }
+    return { bridgeReachable: false, printerReachable: false, ok: false, messages: [], printers: [] }
   }
   try {
-    const response = await fetch(`${bridgeBase(printer)}/status`, {
+    const response = await fetch(bridgeUrl(printer, '/status', printerId), {
       headers: { 'X-Bridge-Key': printer.bridgeKey ?? '' },
       cache: 'no-store',
       signal: AbortSignal.timeout(8000),
@@ -145,8 +174,15 @@ export async function fetchBridgeStatus(
         printerReachable: false,
         ok: false,
         messages: [body.error ?? `브릿지 오류 (${response.status})`],
+        printers: [],
       }
     }
+    const printers: BridgePrinter[] = Array.isArray(body.printers)
+      ? body.printers
+      : // A 2.0 bridge: one printer, no id.
+        body.printer?.host
+        ? [{ id: '1', name: '프린터 1', host: body.printer.host, port: body.printer.port }]
+        : []
     return {
       bridgeReachable: true,
       printerReachable: Boolean(body.reachable),
@@ -155,6 +191,8 @@ export async function fetchBridgeStatus(
       mediaWidthMm: body.mediaWidthMm,
       mediaType: body.mediaType,
       printerHost: body.printer?.host,
+      printer: body.printer?.id ? body.printer : undefined,
+      printers,
     }
   } catch {
     return {
@@ -162,6 +200,7 @@ export async function fetchBridgeStatus(
       printerReachable: false,
       ok: false,
       messages: ['프린트 브릿지에 연결할 수 없습니다'],
+      printers: [],
     }
   }
 }

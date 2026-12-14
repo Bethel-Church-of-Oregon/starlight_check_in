@@ -5,6 +5,7 @@ import { useVisiblePolling } from '@/lib/use-visible-polling'
 import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from './app-context'
 import { bridgeConfigured, fetchBridgeStatus, type BridgeStatus } from '@/lib/print-client'
+import { useDevicePrinter } from '@/lib/device-printer'
 import { GearIcon, PrinterIcon } from './icons'
 import AdminCodeDialog from './AdminCodeDialog'
 
@@ -19,17 +20,28 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { general, admin, refresh, printer } = useApp()
   const [status, setStatus] = useState<BridgeStatus | null>(null)
   const [codeOpen, setCodeOpen] = useState(false)
+  const devicePrinter = useDevicePrinter()
+  const devicePrinterId = devicePrinter?.id ?? null
 
   // --- printer heartbeat -------------------------------------------------
   // Asks the bridge on the LAN, never the cloud, so a kiosk left on all week
-  // does not keep the database awake. Only while the screen is on.
-  useVisiblePolling(async () => {
+  // does not keep the database awake. Only while the screen is on. It watches
+  // this iPad's own printer (Settings → 프린터).
+  const checkPrinter = useCallback(async () => {
     if (!printer.enabled || !bridgeConfigured(printer)) {
       setStatus(null)
       return
     }
-    setStatus(await fetchBridgeStatus(printer))
-  }, 30000)
+    setStatus(await fetchBridgeStatus(printer, devicePrinterId))
+  }, [printer, devicePrinterId])
+
+  useVisiblePolling(checkPrinter, 30000)
+
+  // A different printer was picked (or the settings changed): show its state
+  // now, not at the next tick.
+  useEffect(() => {
+    void checkPrinter()
+  }, [checkPrinter])
 
   useKeepAwake()
 
@@ -126,9 +138,10 @@ function printerTitle(
   if (!bridgeConfigured({ bridgeUrl: printer.bridgeUrl ?? '' })) return '브릿지 주소가 없습니다 — 세팅에서 입력'
   if (!status) return '프린터 상태 확인 중'
   if (!status.bridgeReachable) return '프린트 브릿지에 연결할 수 없습니다'
-  if (!status.printerReachable) return status.messages[0] ?? '브릿지가 프린터에 연결하지 못했습니다'
-  if (!status.ok) return status.messages.join(' / ') || '프린터 오류'
-  return '프린터 정상'
+  const name = status.printer && status.printers.length > 1 ? `${status.printer.name}: ` : ''
+  if (!status.printerReachable) return name + (status.messages[0] ?? '브릿지가 프린터에 연결하지 못했습니다')
+  if (!status.ok) return name + (status.messages.join(' / ') || '프린터 오류')
+  return `${name}프린터 정상`
 }
 
 /**

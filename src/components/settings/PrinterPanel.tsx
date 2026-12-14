@@ -13,6 +13,7 @@ import {
   sendToBridge,
   type BridgeStatus,
 } from '@/lib/print-client'
+import { setDevicePrinter, useDevicePrinter } from '@/lib/device-printer'
 import type { LabelPayload, LabelSettings, PrinterSettings } from '@/lib/types'
 import { useVisiblePolling } from '@/lib/use-visible-polling'
 import { Notice, Panel, Stat, Toggle } from './shared'
@@ -45,22 +46,39 @@ export default function PrinterPanel({
   const [status, setStatus] = useState<BridgeStatus | null>(null)
   const [testing, setTesting] = useState(false)
   const [preview, setPreview] = useState<string>('')
+  const devicePrinter = useDevicePrinter()
+  const devicePrinterId = devicePrinter?.id ?? null
 
   useEffect(() => setDraft(printer), [printer])
   useEffect(() => setLabelDraft(label), [label])
   useEffect(() => () => clearBrowserPrint(), [])
 
   // Status comes from the bridge on the LAN, using the *saved* address — the
-  // draft may be half-typed.
+  // draft may be half-typed — and is about this iPad's own printer.
   const loadStatus = useCallback(async () => {
     if (!bridgeConfigured(printer)) {
       setStatus(null)
       return
     }
-    setStatus(await fetchBridgeStatus(printer))
-  }, [printer])
+    setStatus(await fetchBridgeStatus(printer, devicePrinterId))
+  }, [printer, devicePrinterId])
 
   useVisiblePolling(loadStatus, 10000)
+  // Picking another printer shows its state straight away.
+  useEffect(() => {
+    void loadStatus()
+  }, [loadStatus])
+
+  const bridgePrinters = status?.printers ?? []
+  const deviceChoiceMissing =
+    devicePrinter !== null &&
+    status?.bridgeReachable === true &&
+    !bridgePrinters.some((p) => p.id === devicePrinter.id)
+
+  const chooseDevicePrinter = (id: string) => {
+    const chosen = bridgePrinters.find((p) => p.id === id)
+    setDevicePrinter(chosen ? { id: chosen.id, name: chosen.name } : null)
+  }
 
   // Redraw the preview whenever anything that affects the label changes.
   useEffect(() => {
@@ -122,8 +140,12 @@ export default function PrinterPanel({
         printer: { ...printer, copies: 1 },
         timezone,
       })
-      await sendToBridge(printer, job, 'Test print')
-      setMessage({ kind: 'ok', text: `테스트 라벨을 인쇄했습니다 (${(job.length / 1024).toFixed(1)} KB).` })
+      await sendToBridge(printer, job, 'Test print', devicePrinterId)
+      const where = status?.printer?.name ? `${status.printer.name}에 ` : ''
+      setMessage({
+        kind: 'ok',
+        text: `${where}테스트 라벨을 인쇄했습니다 (${(job.length / 1024).toFixed(1)} KB).`,
+      })
     } catch (error) {
       setMessage({ kind: 'error', text: error instanceof Error ? error.message : '테스트 인쇄 실패' })
     } finally {
@@ -199,6 +221,13 @@ export default function PrinterPanel({
         {status && status.bridgeReachable && !status.ok && status.messages.length > 0 && (
           <Notice kind="error">{status.messages.join(' / ')}</Notice>
         )}
+        {status?.bridgeReachable && bridgePrinters.length > 1 && !devicePrinter && (
+          <Notice kind="warn">
+            브릿지에 프린터가 {bridgePrinters.length}대 있습니다. 아래 <b>이 아이패드의 프린터</b>에서
+            이 아이패드 옆에 있는 프린터를 골라 주세요. 고르기 전에는 {bridgePrinters[0].name}(으)로
+            인쇄됩니다.
+          </Notice>
+        )}
 
         <div className="statRow" style={{ margin: '14px 0 20px' }}>
           <Stat value={status?.bridgeReachable ? '연결됨' : '끊김'} label="브릿지" />
@@ -207,7 +236,10 @@ export default function PrinterPanel({
             value={status?.mediaWidthMm ? `${status.mediaWidthMm} mm` : '—'}
             label="들어있는 용지"
           />
-          <Stat value={status?.printerHost || '—'} label="프린터 IP (브릿지 설정)" />
+          <Stat
+            value={status?.printerHost || '—'}
+            label={status?.printer ? `${status.printer.name} IP` : '프린터 IP (브릿지 설정)'}
+          />
         </div>
 
         {status?.mediaWidthMm !== undefined &&
@@ -219,7 +251,40 @@ export default function PrinterPanel({
             </Notice>
           )}
 
-        <h3 className="sectionTitle">브릿지 연결</h3>
+        <h3 className="sectionTitle">이 아이패드의 프린터</h3>
+        <div className="field">
+          <label htmlFor="devicePrinter">인쇄할 프린터</label>
+          <select
+            id="devicePrinter"
+            value={devicePrinter?.id ?? ''}
+            onChange={(event) => chooseDevicePrinter(event.target.value)}
+          >
+            <option value="">
+              {bridgePrinters[0] ? `기본 — 첫 번째 프린터 (${bridgePrinters[0].name})` : '기본 — 브릿지의 첫 번째 프린터'}
+            </option>
+            {bridgePrinters.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} — {p.host}
+              </option>
+            ))}
+            {devicePrinter && !bridgePrinters.some((p) => p.id === devicePrinter.id) && (
+              <option value={devicePrinter.id}>{devicePrinter.name}</option>
+            )}
+          </select>
+          <span className="fieldHint">
+            이 기기에만 저장되고 바로 적용됩니다 (저장 버튼 필요 없음). 아이패드마다 옆에 있는
+            프린터를 골라 주세요. 목록은 브릿지의 <code>config.json</code> 에서 옵니다.
+          </span>
+        </div>
+        {deviceChoiceMissing && (
+          <Notice kind="error">
+            이 아이패드에 지정된 프린터({devicePrinter?.name})가 브릿지에 없습니다. 다시 골라 주세요.
+          </Notice>
+        )}
+
+        <h3 className="sectionTitle" style={{ marginTop: 22 }}>
+          브릿지 연결
+        </h3>
         <div className="fieldGrid">
           <div className="field">
             <label htmlFor="bridgeUrl">브릿지 주소</label>
@@ -249,7 +314,7 @@ export default function PrinterPanel({
           </div>
         </div>
         <p className="fieldHint" style={{ marginTop: 8 }}>
-          프린터 IP는 라즈베리파이의 <code>bridge/config.json</code> 에서 설정합니다.
+          프린터 목록과 IP는 라즈베리파이의 <code>config.json</code> (<code>printers</code>) 에서 설정합니다.
         </p>
 
         <h3 className="sectionTitle" style={{ marginTop: 22 }}>
