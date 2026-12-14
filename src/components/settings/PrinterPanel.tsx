@@ -31,12 +31,10 @@ const MEDIA_WIDTHS = [62, 54, 50, 38, 29]
 export default function PrinterPanel({
   printer,
   label,
-  timezone,
   onSave,
 }: {
   printer: PrinterSettings
   label: LabelSettings
-  timezone: string
   onSave: (patch: { printer?: Partial<PrinterSettings>; label?: Partial<LabelSettings> }) => Promise<void>
 }) {
   const [draft, setDraft] = useState<PrinterSettings>(printer)
@@ -91,7 +89,6 @@ export default function PrinterPanel({
           renderLabelPreview({
             payload: SAMPLE,
             label: labelDraft,
-            timezone,
             mediaWidthMm: draft.mediaWidthMm,
             labelLengthMm: draft.labelLengthMm,
             cssWidth: 760,
@@ -104,7 +101,7 @@ export default function PrinterPanel({
     return () => {
       cancelled = true
     }
-  }, [labelDraft, draft.mediaWidthMm, draft.labelLengthMm, timezone])
+  }, [labelDraft, draft.mediaWidthMm, draft.labelLengthMm])
 
   const dirty = useMemo(
     () =>
@@ -138,7 +135,6 @@ export default function PrinterPanel({
         payload: { ...SAMPLE, checkedInAt: new Date().toISOString() },
         label: labelDraft,
         printer: { ...printer, copies: 1 },
-        timezone,
       })
       await sendToBridge(printer, job, 'Test print', devicePrinterId)
       const where = status?.printer?.name ? `${status.printer.name}에 ` : ''
@@ -168,7 +164,6 @@ export default function PrinterPanel({
         payload: { ...SAMPLE, checkedInAt: new Date().toISOString() },
         label,
         printer,
-        timezone,
       })
       openBrowserPrint()
     } catch (error) {
@@ -345,6 +340,7 @@ export default function PrinterPanel({
               value={draft.labelLengthMm}
               onChange={(event) => set('labelLengthMm', Number(event.target.value))}
             />
+            <span className="fieldHint">이름표 디자인 비율 그대로는 100 mm</span>
           </div>
           <div className="field">
             <label htmlFor="copies">한 번에 인쇄할 장수</label>
@@ -406,7 +402,6 @@ export default function PrinterPanel({
         <Toggle label="영어 이름" value={labelDraft.showEnglish} onChange={(v) => setLabel('showEnglish', v)} />
         <Toggle label="학년" value={labelDraft.showGrade} onChange={(v) => setLabel('showGrade', v)} />
         <Toggle label="픽업 보안코드" value={labelDraft.showCode} onChange={(v) => setLabel('showCode', v)} />
-        <Toggle label="날짜 / 시간" value={labelDraft.showDateTime} onChange={(v) => setLabel('showDateTime', v)} />
 
         <div className="field" style={{ marginTop: 16 }}>
           <label htmlFor="nameScale">이름 크기 ({labelDraft.nameScale.toFixed(2)}×)</label>

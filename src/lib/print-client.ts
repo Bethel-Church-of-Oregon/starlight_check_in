@@ -83,14 +83,12 @@ export async function buildLabelJob(options: {
   payload: LabelPayload
   label: LabelSettings
   printer: PrinterSettings
-  timezone: string
   copies?: number
 }): Promise<Uint8Array> {
   await waitForFonts()
   const { stream } = renderLabelStream({
     payload: options.payload,
     label: options.label,
-    timezone: options.timezone,
     mediaWidthMm: options.printer.mediaWidthMm,
     labelLengthMm: options.printer.labelLengthMm,
     threshold: options.printer.threshold,
@@ -224,14 +222,12 @@ export async function prepareBrowserPrint(options: {
   payload: LabelPayload
   label: LabelSettings
   printer: PrinterSettings
-  timezone: string
 }): Promise<void> {
   await waitForFonts()
   const { mediaWidthMm, labelLengthMm } = options.printer
   const blob = await renderLabelPrintImage({
     payload: options.payload,
     label: options.label,
-    timezone: options.timezone,
     mediaWidthMm,
     labelLengthMm,
   })

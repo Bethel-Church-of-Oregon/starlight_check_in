@@ -64,7 +64,6 @@ export interface LabelSettings {
   showEnglish: boolean
   showGrade: boolean
   showCode: boolean
-  showDateTime: boolean
   nameScale: number
 }
 

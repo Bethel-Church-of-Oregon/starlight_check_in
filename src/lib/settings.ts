@@ -12,7 +12,7 @@ export const DEFAULT_PRINTER: PrinterSettings = {
   bridgeUrl: '',
   bridgeKey: '',
   mediaWidthMm: 62,
-  labelLengthMm: 90,
+  labelLengthMm: 100,
   copies: 1,
   autocut: true,
   cutAtEnd: true,
@@ -27,7 +27,6 @@ export const DEFAULT_LABEL: LabelSettings = {
   showEnglish: true,
   showGrade: true,
   showCode: true,
-  showDateTime: true,
   nameScale: 1,
 }
 

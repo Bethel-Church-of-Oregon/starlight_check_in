@@ -5,8 +5,15 @@
  * student list or a cached check-in response would create real-world mistakes
  * (a child marked present who is not there), which is far worse than an error.
  */
-const CACHE = 'starlight-shell-v1'
-const SHELL = ['/', '/new', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
+const CACHE = 'starlight-shell-v2'
+const SHELL = [
+  '/',
+  '/new',
+  '/manifest.webmanifest',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/label/logo.png',
+]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

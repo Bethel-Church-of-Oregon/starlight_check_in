@@ -20,8 +20,67 @@ export function mmToDots(mm: number): number {
   return Math.round((mm / MM_PER_INCH) * DPI)
 }
 
-const FONT_STACK =
-  '"Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Nanum Gothic", -apple-system, "Segoe UI", Roboto, sans-serif'
+/**
+ * Lato, the face of the Planning Center label this copies. It is bundled by
+ * next/font (app/layout.tsx), which exposes its generated family name as
+ * --font-lato. Hangul is not in Lato, so Korean names fall through to the
+ * iPad's Apple SD Gothic Neo glyph by glyph.
+ */
+function fontStack(): string {
+  let lato = ''
+  try {
+    lato = getComputedStyle(document.documentElement).getPropertyValue('--font-lato').trim()
+  } catch {
+    /* no DOM (tests) */
+  }
+  return `${lato || 'Lato'}, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif`
+}
+
+// --- layout -----------------------------------------------------------------
+//
+// Measured off the Planning Center design (a 573 × 336 px screenshot of the
+// whole label). Everything scales with the tape width; things on the left are
+// placed from the left edge, the code box from the right edge and the logo
+// from the centre, so a label length other than ~100 mm still lays out sanely.
+
+const REF_W = 573
+const REF_H = 336
+
+const LAYOUT = {
+  /** Korean name; without one, the English first name. */
+  first: { left: 38, baseline: 81, size: 64, weight: 700 },
+  /** English name under a Korean one; without one, the English last name. */
+  second: { left: 47, baseline: 125, size: 40, weight: 700 },
+  grade: { left: 50, baseline: 200, size: 39, weight: 400 },
+  /** The code's ink is centred on `inkCentre`, a little above the box's middle. */
+  code: { left: 390, top: 25, width: 161, height: 62, size: 54, weight: 400, padding: 2, inkCentre: 53 },
+  /** Space kept between the first line and the code box. */
+  codeGap: 12,
+  rule: { left: 32, right: 545, top: 150, height: 3 },
+  logo: { left: 189, top: 259, width: 213, height: 40 },
+  right: 545,
+} as const
+
+const LOGO_SRC = '/label/logo.png'
+let logo: HTMLImageElement | null = null
+let logoLoading: Promise<void> | null = null
+
+function loadLogo(): Promise<void> {
+  if (logo) return Promise.resolve()
+  logoLoading ??= new Promise<void>((resolve) => {
+    const image = new Image()
+    image.onload = () => {
+      logo = image
+      resolve()
+    }
+    image.onerror = () => {
+      logoLoading = null // try again next label
+      resolve()
+    }
+    image.src = LOGO_SRC
+  })
+  return logoLoading
+}
 
 /**
  * Draws the label in *readable* orientation: `w` runs along the reading
@@ -33,10 +92,13 @@ export function drawLabel(
   w: number,
   h: number,
   payload: LabelPayload,
-  settings: LabelSettings,
-  timezone: string
+  settings: LabelSettings
 ): void {
-  const margin = Math.round(h * 0.06)
+  const s = h / REF_H
+  const fromLeft = (x: number) => x * s
+  const fromRight = (x: number) => w - (REF_W - x) * s
+  const fromCentre = (x: number) => w / 2 + (x - REF_W / 2) * s
+  const stack = fontStack()
   const scale = clamp(settings.nameScale || 1, 0.6, 1.6)
 
   ctx.fillStyle = '#ffffff'
@@ -45,100 +107,81 @@ export function drawLabel(
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'left'
 
+  /** Text whose ink starts at `left` (ref units), shrunk to end by `maxRight` (px). */
+  const line = (
+    text: string,
+    spec: { left: number; baseline: number; size: number; weight: number },
+    maxRight: number,
+    sizeScale = 1
+  ) => {
+    const left = fromLeft(spec.left)
+    const size = fitFontSize(ctx, text, maxRight - left, spec.size * s * sizeScale, spec.weight, stack)
+    ctx.font = `${spec.weight} ${size}px ${stack}`
+    // Place the ink, not the advance box, where the design has it.
+    const inset = ctx.measureText(text).actualBoundingBoxLeft ?? 0
+    ctx.fillText(text, left + inset, spec.baseline * s)
+  }
+
   const korean = settings.showKorean ? clean(payload.koreanName) : null
   const english = settings.showEnglish ? clean(payload.englishName) : null
-  const primary = korean ?? english
-  const secondary = korean ? english : null
+  let first: string | null
+  let second: string | null
+  if (korean) {
+    first = korean
+    second = english
+  } else if (english) {
+    // As on the Planning Center label: first name big, last name below.
+    ;[first, second] = splitEnglishName(english)
+  } else {
+    first = second = null
+  }
 
-  // ---- pickup code box, right-hand side ----------------------------------
-  let contentRight = w - margin
-  if (settings.showCode && payload.securityCode) {
-    const boxW = Math.round(w * 0.235)
-    const boxH = Math.round(h * 0.42)
-    const boxX = w - margin - boxW
-    const boxY = margin
+  // ---- pickup code: white on a black box, top right -------------------------
+  let firstRight = fromRight(LAYOUT.right)
+  const code = settings.showCode ? clean(payload.securityCode) : null
+  if (code) {
+    const spec = LAYOUT.code
+    const x = fromRight(spec.left)
+    const y = spec.top * s
+    const bw = spec.width * s
+    const bh = spec.height * s
+    ctx.fillRect(x, y, bw, bh)
 
-    ctx.lineWidth = Math.max(4, Math.round(h * 0.012))
-    ctx.strokeStyle = '#000000'
-    roundRect(ctx, boxX, boxY, boxW, boxH, Math.round(h * 0.03))
-    ctx.stroke()
-
-    const captionSize = Math.round(h * 0.055)
-    ctx.font = `600 ${captionSize}px ${FONT_STACK}`
+    const size = fitFontSize(ctx, code, bw - 2 * spec.padding * s, spec.size * s, spec.weight, stack)
+    ctx.font = `${spec.weight} ${size}px ${stack}`
+    const m = ctx.measureText(code)
+    const ascent = m.actualBoundingBoxAscent ?? size * 0.72
+    const descent = m.actualBoundingBoxDescent ?? 0
+    ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'center'
-    ctx.fillText('PICKUP', boxX + boxW / 2, boxY + captionSize * 1.55)
-
-    const codeSize = fitFontSize(
-      ctx,
-      payload.securityCode,
-      Math.round(boxW * 0.84),
-      Math.round(h * 0.24),
-      700
-    )
-    ctx.font = `700 ${codeSize}px ${FONT_STACK}`
-    ctx.fillText(payload.securityCode, boxX + boxW / 2, boxY + boxH * 0.82)
+    ctx.fillText(code, x + bw / 2, spec.inkCentre * s + (ascent - descent) / 2)
     ctx.textAlign = 'left'
+    ctx.fillStyle = '#000000'
 
-    contentRight = boxX - Math.round(w * 0.03)
+    firstRight = x - LAYOUT.codeGap * s
   }
 
-  const contentWidth = contentRight - margin
+  // ---- names -----------------------------------------------------------------
+  if (first) line(first, LAYOUT.first, firstRight, scale)
+  if (second) line(second, LAYOUT.second, fromRight(LAYOUT.right), scale)
 
-  // ---- footer lines: grade, then time -------------------------------
-  const footerParts: string[] = []
-  if (settings.showGrade && payload.grade) footerParts.push(payload.grade)
+  // ---- rule, grade, logo -------------------------------------------------------
+  const rule = LAYOUT.rule
+  ctx.fillRect(fromLeft(rule.left), rule.top * s, fromRight(rule.right) - fromLeft(rule.left), rule.height * s)
 
-  const metaParts: string[] = []
-  if (settings.showDateTime) metaParts.push(formatStamp(payload.checkedInAt, timezone))
+  const grade = settings.showGrade ? clean(payload.grade) : null
+  if (grade) line(grade, LAYOUT.grade, fromRight(LAYOUT.right))
 
-  let cursorBottom = h - margin
-
-  if (metaParts.length) {
-    const size = Math.round(h * 0.075)
-    ctx.font = `500 ${size}px ${FONT_STACK}`
-    ctx.fillText(metaParts.join('  ·  '), margin, cursorBottom)
-    cursorBottom -= Math.round(size * 1.5)
-  }
-
-  if (footerParts.length) {
-    const size = Math.round(h * 0.115)
-    ctx.font = `600 ${size}px ${FONT_STACK}`
-    ctx.fillText(footerParts.join('  ·  '), margin, cursorBottom)
-    cursorBottom -= Math.round(size * 1.35)
-  }
-
-  // ---- names, filling the space that is left -----------------------------
-  const nameSpace = cursorBottom - margin
-
-  if (primary && secondary) {
-    const primarySize = fitFontSize(
-      ctx,
-      primary,
-      contentWidth,
-      Math.min(Math.round(h * 0.30 * scale), Math.round(nameSpace * 0.62)),
-      700
-    )
-    const secondarySize = fitFontSize(
-      ctx,
-      secondary,
-      contentWidth,
-      Math.min(Math.round(h * 0.155 * scale), Math.round(nameSpace * 0.34)),
-      600
-    )
-    ctx.font = `700 ${primarySize}px ${FONT_STACK}`
-    ctx.fillText(primary, margin, margin + primarySize * 0.86)
-    ctx.font = `600 ${secondarySize}px ${FONT_STACK}`
-    ctx.fillText(secondary, margin, margin + primarySize * 0.86 + secondarySize * 1.25)
-  } else if (primary) {
-    const size = fitFontSize(
-      ctx,
-      primary,
-      contentWidth,
-      Math.min(Math.round(h * 0.34 * scale), Math.round(nameSpace * 0.8)),
-      700
-    )
-    ctx.font = `700 ${size}px ${FONT_STACK}`
-    ctx.fillText(primary, margin, margin + size * 0.9)
+  if (logo && logo.naturalWidth > 0 && logo.naturalHeight > 0) {
+    // Fit inside the design's logo box without stretching, centred in it, so
+    // any replacement logo (public/label/logo.png) drops straight in.
+    const spec = LAYOUT.logo
+    const boxW = spec.width * s
+    const boxH = spec.height * s
+    const fit = Math.min(boxW / logo.naturalWidth, boxH / logo.naturalHeight)
+    const dw = logo.naturalWidth * fit
+    const dh = logo.naturalHeight * fit
+    ctx.drawImage(logo, fromCentre(spec.left) + (boxW - dw) / 2, spec.top * s + (boxH - dh) / 2, dw, dh)
   }
 }
 
@@ -153,7 +196,6 @@ export function drawLabel(
 export function renderLabelStream(options: {
   payload: LabelPayload
   label: LabelSettings
-  timezone: string
   mediaWidthMm: number
   labelLengthMm: number
   threshold?: number
@@ -203,7 +245,6 @@ export function renderLabelStream(options: {
 export function renderLabelPrintImage(options: {
   payload: LabelPayload
   label: LabelSettings
-  timezone: string
   mediaWidthMm: number
   labelLengthMm: number
 }): Promise<Blob> {
@@ -221,7 +262,6 @@ function drawTapeCanvas(
   options: {
     payload: LabelPayload
     label: LabelSettings
-    timezone: string
     mediaWidthMm: number
     labelLengthMm: number
   },
@@ -245,7 +285,7 @@ function drawTapeCanvas(
   ctx.save()
   ctx.translate(printableDots, 0)
   ctx.rotate(Math.PI / 2)
-  drawLabel(ctx, lengthDots, printableDots, options.payload, options.label, options.timezone)
+  drawLabel(ctx, lengthDots, printableDots, options.payload, options.label)
   ctx.restore()
 
   return { canvas, ctx }
@@ -255,7 +295,6 @@ function drawTapeCanvas(
 export function renderLabelPreview(options: {
   payload: LabelPayload
   label: LabelSettings
-  timezone: string
   mediaWidthMm: number
   labelLengthMm: number
   cssWidth?: number
@@ -272,18 +311,27 @@ export function renderLabelPreview(options: {
   const ctx = canvas.getContext('2d')
   if (!ctx) return ''
   ctx.scale(scale, scale)
-  drawLabel(ctx, lengthDots, printableDots, options.payload, options.label, options.timezone)
+  drawLabel(ctx, lengthDots, printableDots, options.payload, options.label)
   return canvas.toDataURL('image/png')
 }
 
-/** Wait for the Korean font to be ready so the first label of the day is not blank. */
+/**
+ * Load what a label is drawn with — Lato (regular and bold) and the logo —
+ * so the first label of the day is not drawn in a fallback font or without
+ * its logo. A canvas does not wait for web fonts by itself.
+ */
 export async function waitForFonts(): Promise<void> {
+  if (typeof document === 'undefined') return
   try {
-    if (typeof document !== 'undefined' && 'fonts' in document) {
-      await (document as Document & { fonts: FontFaceSet }).fonts.ready
-    }
+    const fonts = (document as Document & { fonts: FontFaceSet }).fonts
+    const stack = fontStack()
+    await Promise.all([
+      fonts.load(`400 40px ${stack}`, 'Grade 0123'),
+      fonts.load(`700 40px ${stack}`, 'Name'),
+      loadLogo(),
+    ])
   } catch {
-    /* not fatal */
+    /* not fatal: the label still prints, in a fallback face */
   }
 }
 
@@ -294,33 +342,32 @@ function fitFontSize(
   text: string,
   maxWidth: number,
   startSize: number,
-  weight: number
+  weight: number,
+  stack: string
 ): number {
   let size = startSize
   const min = Math.max(16, Math.round(startSize * 0.35))
   while (size > min) {
-    ctx.font = `${weight} ${size}px ${FONT_STACK}`
+    ctx.font = `${weight} ${size}px ${stack}`
     if (ctx.measureText(text).width <= maxWidth) break
     size -= Math.max(2, Math.round(size * 0.04))
   }
   return size
 }
 
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
+const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v)\.?$/i
+
+/**
+ * "Mary Anne Smith" → ["Mary Anne", "Smith"]. The English name is one field,
+ * so the last word is taken as the surname, keeping a suffix with it
+ * ("John Smith Jr." → ["John", "Smith Jr."]). One word is all first name.
+ */
+export function splitEnglishName(name: string): [string, string | null] {
+  const words = name.trim().split(/\s+/)
+  let lastStart = words.length - 1
+  if (lastStart > 1 && NAME_SUFFIX.test(words[lastStart])) lastStart--
+  if (lastStart < 1) return [words.join(' '), null]
+  return [words.slice(0, lastStart).join(' '), words.slice(lastStart).join(' ')]
 }
 
 function clean(value: string | null | undefined): string | null {
@@ -330,16 +377,4 @@ function clean(value: string | null | undefined): string | null {
 
 function clamp(n: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, n))
-}
-
-function formatStamp(iso: string, timezone: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date)
 }

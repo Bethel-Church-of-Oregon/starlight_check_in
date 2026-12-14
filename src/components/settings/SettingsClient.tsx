@@ -107,7 +107,6 @@ export default function SettingsClient() {
         <PrinterPanel
           printer={settings.printer}
           label={settings.label}
-          timezone={settings.general.timezone}
           onSave={save}
         />
       )}

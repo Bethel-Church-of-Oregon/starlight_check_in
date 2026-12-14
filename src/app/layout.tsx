@@ -1,8 +1,22 @@
 import type { Metadata, Viewport } from 'next'
+import { Lato } from 'next/font/google'
 import './globals.css'
 import { AppProvider } from '@/components/app-context'
 import AppShell from '@/components/AppShell'
 import ServiceWorkerRegister from '@/components/ServiceWorkerRegister'
+
+/**
+ * Lato is the label's face (src/lib/label.ts draws with it on a canvas). It is
+ * downloaded at build time and served from this app, so the iPad needs no
+ * font install and no Google request. Only the CSS variable is used; the
+ * screens keep their own font.
+ */
+const lato = Lato({
+  weight: ['400', '700'],
+  subsets: ['latin'],
+  display: 'block',
+  variable: '--font-lato',
+})
 
 export const metadata: Metadata = {
   title: 'Bethel Starlight Check-in',
@@ -36,7 +50,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ko">
+    <html lang="ko" className={lato.variable}>
       <body>
         <AppProvider>
           <AppShell>{children}</AppShell>

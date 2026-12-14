@@ -25,7 +25,6 @@ interface PrintArgs {
   labelPayload: LabelPayload
   label: LabelSettings
   printer: PrinterSettings
-  timezone: string
 }
 
 interface HistoryRow {
@@ -115,7 +114,6 @@ export default function CheckInScreen() {
         payload: args.labelPayload,
         label: args.label,
         printer: args.printer,
-        timezone: args.timezone,
       })
       setFallbackReady(true)
       openBrowserPrint()
@@ -156,7 +154,6 @@ export default function CheckInScreen() {
           payload: args.labelPayload,
           label: args.label,
           printer: args.printer,
-          timezone: args.timezone,
         })
         const name = args.labelPayload.koreanName ?? args.labelPayload.englishName ?? ''
         const devicePrinter = getDevicePrinter()
@@ -199,7 +196,6 @@ export default function CheckInScreen() {
         labelPayload: data.labelPayload,
         label: data.label,
         printer: data.printer,
-        timezone: data.timezone,
       })
 
       setReturnSeconds(data.autoReturnSeconds ?? app.general.autoReturnSeconds ?? 5)

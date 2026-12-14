@@ -17,14 +17,19 @@ const t = (name, fn) => { fn(); console.log(`  ok  ${name}`); pass++ }
 
 // --- canvas stub -----------------------------------------------------------
 /** @param paint (x, y) => [r,g,b,a] */
+/** Every fillText the label made, in order: { text, x, y, font }. */
+let texts = []
+
 function installCanvasStub(paint) {
   const created = []
+  texts = []
 
   const makeContext = (canvas) => ({
     canvas,
     fillStyle: '', strokeStyle: '', font: '', textBaseline: '', textAlign: '', lineWidth: 0,
     save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
-    fillRect() {}, fillText() {}, stroke() {},
+    fillRect() {}, stroke() {},
+    fillText(text, x, y) { texts.push({ text, x, y, font: this.font }) },
     beginPath() {}, moveTo() {}, arcTo() {}, closePath() {},
     measureText: (text) => ({ width: text.length * 10 }),
     getImageData(_x, _y, w, h) {
@@ -63,7 +68,7 @@ const PAYLOAD = {
 
 const LABEL = {
   showKorean: true, showEnglish: true, showGrade: true,
-  showCode: true, showDateTime: true, nameScale: 1,
+  showCode: true, nameScale: 1,
 }
 
 const WHITE = () => [255, 255, 255, 255]
@@ -110,7 +115,7 @@ t('canvas is tape-width wide and label-length tall', () => {
   const created = installCanvasStub(WHITE)
   const { renderLabelStream } = load()
   const { rasterCount } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 90,
   })
   assert.strictEqual(created[0].width, 696, '696 printable dots across a 62mm roll')
@@ -122,7 +127,7 @@ t('a blank canvas produces blank raster lines', () => {
   installCanvasStub(WHITE)
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 30,
   })
   const lines = R.decodeCompressedLines(stream)
@@ -138,7 +143,7 @@ t('canvas pixel (0,0) lands on the last printable pin (707) of raster line 0', (
   installCanvasStub((x, y) => (x === 0 && y === 0 ? BLACK : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 30,
   })
   const lines = R.decodeCompressedLines(stream).map((c) => unpackBits(c, 90))
@@ -151,7 +156,7 @@ t('the far corner lands on the first printable pin (12) of the last line', () =>
   installCanvasStub((x, y) => (x === 695 && y === lengthDots - 1 ? BLACK : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 30,
   })
   const lines = R.decodeCompressedLines(stream).map((c) => unpackBits(c, 90))
@@ -164,7 +169,7 @@ t('every canvas row maps to its own raster line, in order', () => {
   installCanvasStub((x, y) => (x === y ? BLACK : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 20,
   })
   const lines = R.decodeCompressedLines(stream).map((c) => unpackBits(c, 90))
@@ -185,7 +190,7 @@ t('threshold decides what counts as black', () => {
     installCanvasStub((x, y) => (x === 0 && y === 0 ? grey(value) : WHITE()))
     const { renderLabelStream } = load()
     const { stream } = renderLabelStream({
-      payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+      payload: PAYLOAD, label: LABEL,
       mediaWidthMm: 62, labelLengthMm: 20, threshold,
     })
     const first = unpackBits(R.decodeCompressedLines(stream)[0], 90)
@@ -202,7 +207,7 @@ t('transparent pixels read as paper, not as ink', () => {
   installCanvasStub((x, y) => (x === 0 && y === 0 ? [0, 0, 0, 0] : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 20,
   })
   assert.deepStrictEqual(setPins(unpackBits(R.decodeCompressedLines(stream)[0], 90)), [])
@@ -212,7 +217,7 @@ t('narrower tape shifts the artwork to its own pin window', () => {
   installCanvasStub((x, y) => (x === 0 && y === 0 ? BLACK : WHITE()))
   const { renderLabelStream } = load()
   const { stream } = renderLabelStream({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 29, labelLengthMm: 20,
   })
   const first = unpackBits(R.decodeCompressedLines(stream)[0], 90)
@@ -223,12 +228,71 @@ t('renderLabelPreview returns a data URL in readable orientation', () => {
   const created = installCanvasStub(WHITE)
   const { renderLabelPreview } = load()
   const url = renderLabelPreview({
-    payload: PAYLOAD, label: LABEL, timezone: 'America/Los_Angeles',
+    payload: PAYLOAD, label: LABEL,
     mediaWidthMm: 62, labelLengthMm: 90, cssWidth: 760,
   })
   assert.ok(url.startsWith('data:image/png'), 'produces an image')
   // Readable orientation: wider than tall, unlike the print canvas.
   assert.ok(created[0].width > created[0].height, 'preview is landscape')
+})
+
+// --- layout (the Planning Center design) -----------------------------------
+/** Draw a readable 573 × 336 label (the design's own units) and return its text. */
+function drawn(payload, label = LABEL) {
+  installCanvasStub(WHITE)
+  const { drawLabel } = load()
+  const ctx = document.createElement('canvas').getContext('2d')
+  drawLabel(ctx, 573, 336, payload, label)
+  return texts
+}
+const px = (t) => Number(/ (\d+(?:\.\d+)?)px /.exec(t.font)[1])
+
+t('Korean name on the big first line, English name on the second', () => {
+  const out = drawn(PAYLOAD)
+  const first = out.find((t) => t.text === '김민준')
+  const second = out.find((t) => t.text === 'Minjun Kim')
+  assert.ok(first && second)
+  assert.strictEqual(first.y, 81, 'first line baseline')
+  assert.strictEqual(second.y, 125, 'second line baseline')
+  assert.ok(px(first) > px(second), 'first line is the bigger one')
+  assert.match(first.font, /^700 /)
+})
+
+t('no Korean name: English first name on the first line, last name on the second', () => {
+  const out = drawn({ ...PAYLOAD, koreanName: null })
+  const names = out.filter((t) => t.y === 81 || t.y === 125)
+  assert.deepStrictEqual(names.map((t) => [t.text, t.y]), [['Minjun', 81], ['Kim', 125]])
+})
+
+t('a one-word English name (and no Korean one) fills only the first line', () => {
+  const out = drawn({ ...PAYLOAD, koreanName: null, englishName: 'Minjun' })
+  const names = out.filter((t) => t.y === 81 || t.y === 125)
+  assert.deepStrictEqual(names.map((t) => [t.text, t.y]), [['Minjun', 81]])
+})
+
+t('splitEnglishName: last word is the surname, a suffix stays with it', () => {
+  const { splitEnglishName } = load()
+  assert.deepStrictEqual(splitEnglishName('Minjun Kim'), ['Minjun', 'Kim'])
+  assert.deepStrictEqual(splitEnglishName('  Mary   Anne Smith '), ['Mary Anne', 'Smith'])
+  assert.deepStrictEqual(splitEnglishName('John Smith Jr.'), ['John', 'Smith Jr.'])
+  assert.deepStrictEqual(splitEnglishName('Henry Ford III'), ['Henry', 'Ford III'])
+  assert.deepStrictEqual(splitEnglishName('Jr'), ['Jr', null])
+  assert.deepStrictEqual(splitEnglishName('Grace'), ['Grace', null])
+})
+
+t('grade and code are drawn; no date or time', () => {
+  const out = drawn(PAYLOAD)
+  const grade = out.find((t) => t.text === '3rd')
+  assert.ok(grade, 'grade')
+  assert.strictEqual(grade.y, 200)
+  assert.match(grade.font, /^400 /)
+  assert.ok(out.some((t) => t.text === 'H7KM'), 'pickup code')
+  assert.strictEqual(out.length, 4, 'names, code and grade only')
+})
+
+t('switched-off parts are left out', () => {
+  const out = drawn(PAYLOAD, { ...LABEL, showGrade: false, showCode: false, showEnglish: false })
+  assert.deepStrictEqual(out.map((t) => t.text), ['김민준'])
 })
 
 console.log(`\n${pass} checks passed`)

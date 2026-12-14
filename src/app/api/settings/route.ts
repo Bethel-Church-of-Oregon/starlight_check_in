@@ -114,7 +114,6 @@ export async function PATCH(request: NextRequest) {
       showEnglish: bool(incoming.showEnglish, current.label.showEnglish),
       showGrade: bool(incoming.showGrade, current.label.showGrade),
       showCode: bool(incoming.showCode, current.label.showCode),
-      showDateTime: bool(incoming.showDateTime, current.label.showDateTime),
       nameScale: num(incoming.nameScale, current.label.nameScale, 0.6, 1.6),
     })
   }
