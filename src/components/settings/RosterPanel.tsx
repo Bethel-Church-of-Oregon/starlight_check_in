@@ -76,7 +76,7 @@ export default function RosterPanel() {
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="이름 · 전화 · 바코드"
+                placeholder="이름 · 전화"
                 style={{ paddingRight: 38 }}
               />
               <span style={{ position: 'absolute', right: 12, color: 'var(--text-faint)' }}>
@@ -200,14 +200,12 @@ function EditStudentDialog({
     grade: student.grade,
     gender: student.gender ?? '',
     birthdate: student.birthdate?.slice(0, 10) ?? '',
-    school: student.school ?? '',
     guardianName: student.guardian_name ?? '',
     guardianPhone: student.guardian_phone ?? '',
     guardianPhoneAlt: student.guardian_phone_alt ?? '',
     allergies: student.allergies ?? '',
     medicalNotes: student.medical_notes ?? '',
     notes: student.notes ?? '',
-    code: student.code ?? '',
     active: student.active,
   })
   const [saving, setSaving] = useState(false)
@@ -292,10 +290,6 @@ function EditStudentDialog({
               <input type="date" value={form.birthdate} onChange={(e) => set('birthdate', e.target.value)} />
             </div>
             <div className="field">
-              <label>학교</label>
-              <input value={form.school} onChange={(e) => set('school', e.target.value)} />
-            </div>
-            <div className="field">
               <label>보호자 이름</label>
               <input value={form.guardianName} onChange={(e) => set('guardianName', e.target.value)} />
             </div>
@@ -310,10 +304,6 @@ function EditStudentDialog({
             <div className="field">
               <label>알레르기</label>
               <input value={form.allergies} onChange={(e) => set('allergies', e.target.value)} />
-            </div>
-            <div className="field">
-              <label>바코드 / ID</label>
-              <input value={form.code} onChange={(e) => set('code', e.target.value)} />
             </div>
           </div>
 

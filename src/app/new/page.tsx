@@ -16,14 +16,12 @@ interface FormState {
   grade: string
   gender: string
   birthdate: string
-  school: string
   guardianName: string
   guardianPhone: string
   guardianPhoneAlt: string
   allergies: string
   medicalNotes: string
   notes: string
-  code: string
 }
 
 const EMPTY: FormState = {
@@ -33,14 +31,12 @@ const EMPTY: FormState = {
   grade: '',
   gender: '',
   birthdate: '',
-  school: '',
   guardianName: '',
   guardianPhone: '',
   guardianPhoneAlt: '',
   allergies: '',
   medicalNotes: '',
   notes: '',
-  code: '',
 }
 
 /**
@@ -324,15 +320,6 @@ function NewStudentForm() {
                     autoComplete="off"
                   />
                 </div>
-                <div className="field">
-                  <label htmlFor="school">학교</label>
-                  <input
-                    id="school"
-                    value={form.school}
-                    onChange={(event) => set('school', event.target.value)}
-                    autoComplete="off"
-                  />
-                </div>
               </div>
 
               <h2 className="sectionTitle" style={{ marginTop: 22 }}>
@@ -346,16 +333,6 @@ function NewStudentForm() {
                     value={form.allergies}
                     onChange={(event) => set('allergies', event.target.value)}
                     placeholder="땅콩, 유제품"
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="code">바코드 / ID</label>
-                  <input
-                    id="code"
-                    value={form.code}
-                    onChange={(event) => set('code', event.target.value)}
-                    placeholder="스캐너로 스캔하거나 직접 입력"
                     autoComplete="off"
                   />
                 </div>

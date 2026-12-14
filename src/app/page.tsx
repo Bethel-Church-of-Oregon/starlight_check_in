@@ -122,8 +122,8 @@ export default function SearchScreen() {
             autoCapitalize="off"
             spellCheck={false}
             enterKeyHint="search"
-            placeholder="이름, 전화번호, 바코드로 검색하거나 새로 등록"
-            aria-label="Search or add new by name, phone number, or barcode"
+            placeholder="이름, 전화번호로 검색하거나 새로 등록"
+            aria-label="Search or add new by name or phone number"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
