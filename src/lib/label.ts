@@ -10,6 +10,7 @@
  * Everything here is browser-only — call it from a client component.
  */
 
+import { splitEnglishName } from './names'
 import { encodeCompressedLines, mediaSpec } from './raster'
 import type { LabelPayload, LabelSettings } from './types'
 
@@ -131,7 +132,12 @@ export function drawLabel(
     second = english
   } else if (english) {
     // As on the Planning Center label: first name big, last name below.
-    ;[first, second] = splitEnglishName(english)
+    const firstName = clean(payload.englishFirstName)
+    const lastName = clean(payload.englishLastName)
+    ;[first, second] =
+      firstName || lastName
+        ? [firstName ?? lastName, firstName ? lastName : null]
+        : splitEnglishName(english) // registered before first/last were separate
   } else {
     first = second = null
   }
@@ -353,21 +359,6 @@ function fitFontSize(
     size -= Math.max(2, Math.round(size * 0.04))
   }
   return size
-}
-
-const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v)\.?$/i
-
-/**
- * "Mary Anne Smith" → ["Mary Anne", "Smith"]. The English name is one field,
- * so the last word is taken as the surname, keeping a suffix with it
- * ("John Smith Jr." → ["John", "Smith Jr."]). One word is all first name.
- */
-export function splitEnglishName(name: string): [string, string | null] {
-  const words = name.trim().split(/\s+/)
-  let lastStart = words.length - 1
-  if (lastStart > 1 && NAME_SUFFIX.test(words[lastStart])) lastStart--
-  if (lastStart < 1) return [words.join(' '), null]
-  return [words.slice(0, lastStart).join(' '), words.slice(lastStart).join(' ')]
 }
 
 function clean(value: string | null | undefined): string | null {

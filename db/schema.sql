@@ -34,6 +34,13 @@ create table if not exists students (
   )
 );
 
+-- English name in two parts, as registration asks for it. english_name stays
+-- the whole name ("First Last"), written by the app from these two, so search
+-- and every screen keep reading one column. Students registered before have
+-- these null; the label then splits english_name at its last word.
+alter table students add column if not exists english_first_name text;
+alter table students add column if not exists english_last_name text;
+
 create unique index if not exists students_code_key
   on students (code) where code is not null and btrim(code) <> '';
 

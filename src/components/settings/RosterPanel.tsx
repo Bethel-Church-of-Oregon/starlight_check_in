@@ -5,6 +5,7 @@ import Avatar, { displayName } from '@/components/Avatar'
 import { SearchIcon, XIcon } from '@/components/icons'
 import { useApp } from '@/components/app-context'
 import type { Student } from '@/lib/types'
+import { splitEnglishName } from '@/lib/names'
 import { Notice, Panel } from './shared'
 
 /** Roster management: look up a student, fix a typo, retire a leaver. */
@@ -186,9 +187,16 @@ function EditStudentDialog({
   onClose: () => void
   onSaved: () => void
 }) {
+  // Students registered before first/last were separate fields have only the
+  // whole name; start from the same split the label uses, to be corrected here.
+  const [guessFirst, guessLast] =
+    student.english_first_name || student.english_last_name || !student.english_name
+      ? [student.english_first_name ?? '', student.english_last_name ?? '']
+      : splitEnglishName(student.english_name)
   const [form, setForm] = useState({
     koreanName: student.korean_name ?? '',
-    englishName: student.english_name ?? '',
+    englishFirstName: guessFirst,
+    englishLastName: guessLast ?? '',
     grade: student.grade,
     gender: student.gender ?? '',
     birthdate: student.birthdate?.slice(0, 10) ?? '',
@@ -246,8 +254,20 @@ function EditStudentDialog({
               <input value={form.koreanName} onChange={(e) => set('koreanName', e.target.value)} />
             </div>
             <div className="field">
-              <label>영어 이름</label>
-              <input value={form.englishName} onChange={(e) => set('englishName', e.target.value)} />
+              <label>영어 이름 (First name)</label>
+              <input
+                value={form.englishFirstName}
+                onChange={(e) => set('englishFirstName', e.target.value)}
+                autoCapitalize="words"
+              />
+            </div>
+            <div className="field">
+              <label>영어 성 (Last name)</label>
+              <input
+                value={form.englishLastName}
+                onChange={(e) => set('englishLastName', e.target.value)}
+                autoCapitalize="words"
+              />
             </div>
             <div className="field">
               <label>학년</label>

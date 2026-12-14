@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getSql } from '@/lib/db'
 import { hasAdminSession } from '@/lib/admin'
+import { joinEnglishName } from '@/lib/names'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +40,14 @@ export async function POST(request: NextRequest) {
   }
 
   const koreanName = text(body.koreanName)
-  const englishName = text(body.englishName)
+  // The form sends first and last name; an older cached page may still send
+  // the whole name in one field, which is kept as it is.
+  const englishFirstName = text(body.englishFirstName)
+  const englishLastName = text(body.englishLastName)
+  const englishName =
+    englishFirstName || englishLastName
+      ? joinEnglishName(englishFirstName, englishLastName)
+      : text(body.englishName)
   const grade = text(body.grade)
 
   if (!koreanName && !englishName) {
@@ -53,11 +61,13 @@ export async function POST(request: NextRequest) {
     const sql = getSql()
     const rows = await sql`
       insert into students (
-        korean_name, english_name, grade, gender, birthdate, school,
+        korean_name, english_name, english_first_name, english_last_name,
+        grade, gender, birthdate, school,
         guardian_name, guardian_phone, guardian_phone_alt,
         allergies, medical_notes, notes, code
       ) values (
-        ${koreanName}, ${englishName}, ${grade}, ${text(body.gender)},
+        ${koreanName}, ${englishName}, ${englishFirstName}, ${englishLastName},
+        ${grade}, ${text(body.gender)},
         ${text(body.birthdate)}, ${text(body.school)},
         ${text(body.guardianName)}, ${text(body.guardianPhone)}, ${text(body.guardianPhoneAlt)},
         ${text(body.allergies)}, ${text(body.medicalNotes)}, ${text(body.notes)}, ${text(body.code)}

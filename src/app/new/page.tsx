@@ -5,12 +5,14 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useApp } from '@/components/app-context'
 import Avatar, { displayName } from '@/components/Avatar'
 import { AlertIcon, ArrowLeftIcon, CheckIcon, ChevronDownIcon } from '@/components/icons'
+import { splitEnglishName } from '@/lib/names'
 
 const HANGUL = /[ㄱ-ㆎ가-힣]/
 
 interface FormState {
   koreanName: string
-  englishName: string
+  englishFirstName: string
+  englishLastName: string
   grade: string
   gender: string
   birthdate: string
@@ -26,7 +28,8 @@ interface FormState {
 
 const EMPTY: FormState = {
   koreanName: '',
-  englishName: '',
+  englishFirstName: '',
+  englishLastName: '',
   grade: '',
   gender: '',
   birthdate: '',
@@ -80,9 +83,13 @@ function NewStudentForm() {
   useEffect(() => {
     const prefill = searchParams.get('name')?.trim()
     if (!prefill) return
-    setForm((f) =>
-      HANGUL.test(prefill) ? { ...f, koreanName: prefill } : { ...f, englishName: prefill }
-    )
+    if (HANGUL.test(prefill)) {
+      setForm((f) => ({ ...f, koreanName: prefill }))
+    } else {
+      // "Minjun Kim" typed into the search box → First: Minjun, Last: Kim.
+      const [first, last] = splitEnglishName(prefill)
+      setForm((f) => ({ ...f, englishFirstName: first, englishLastName: last ?? '' }))
+    }
   }, [searchParams])
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
@@ -90,10 +97,12 @@ function NewStudentForm() {
 
   const canSave = useMemo(
     () =>
-      (form.koreanName.trim() !== '' || form.englishName.trim() !== '') &&
+      (form.koreanName.trim() !== '' ||
+        form.englishFirstName.trim() !== '' ||
+        form.englishLastName.trim() !== '') &&
       form.grade.trim() !== '' &&
       !saving,
-    [form.koreanName, form.englishName, form.grade, saving]
+    [form.koreanName, form.englishFirstName, form.englishLastName, form.grade, saving]
   )
 
   const save = async () => {
@@ -196,13 +205,26 @@ function NewStudentForm() {
             </div>
 
             <div className="field">
-              <label htmlFor="englishName">영어 이름</label>
+              <label htmlFor="englishFirstName">영어 이름 (First name)</label>
               <input
-                id="englishName"
-                value={form.englishName}
-                onChange={(event) => set('englishName', event.target.value)}
+                id="englishFirstName"
+                value={form.englishFirstName}
+                onChange={(event) => set('englishFirstName', event.target.value)}
                 autoComplete="off"
-                placeholder="Minjun Kim"
+                autoCapitalize="words"
+                placeholder="Minjun"
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="englishLastName">영어 성 (Last name)</label>
+              <input
+                id="englishLastName"
+                value={form.englishLastName}
+                onChange={(event) => set('englishLastName', event.target.value)}
+                autoComplete="off"
+                autoCapitalize="words"
+                placeholder="Kim"
               />
             </div>
 

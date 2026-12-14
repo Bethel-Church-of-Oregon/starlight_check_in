@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getSql } from '@/lib/db'
 import { hasAdminSession } from '@/lib/admin'
+import { joinEnglishName } from '@/lib/names'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,6 +66,21 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     if (key in body) merged[column] = normalise(column, body[key])
   }
 
+  // English name: first/last are the source, english_name follows them. A
+  // whole-name edit alone (an older cached page) drops the parts, so the
+  // label goes back to splitting the whole name instead of printing stale ones.
+  if ('englishFirstName' in body || 'englishLastName' in body) {
+    if ('englishFirstName' in body) merged.english_first_name = normalise('', body.englishFirstName)
+    if ('englishLastName' in body) merged.english_last_name = normalise('', body.englishLastName)
+    merged.english_name = joinEnglishName(
+      merged.english_first_name as string | null,
+      merged.english_last_name as string | null
+    )
+  } else if ('englishName' in body) {
+    merged.english_first_name = null
+    merged.english_last_name = null
+  }
+
   if (!merged.korean_name && !merged.english_name) {
     return Response.json({ error: '한글 이름 또는 영어 이름 중 하나는 필요합니다.' }, { status: 400 })
   }
@@ -77,6 +93,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       update students set
         korean_name = ${merged.korean_name as string | null},
         english_name = ${merged.english_name as string | null},
+        english_first_name = ${merged.english_first_name as string | null},
+        english_last_name = ${merged.english_last_name as string | null},
         grade = ${merged.grade as string},
         gender = ${merged.gender as string | null},
         birthdate = ${merged.birthdate as string | null},

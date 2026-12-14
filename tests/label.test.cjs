@@ -258,7 +258,24 @@ t('Korean name on the big first line, English name on the second', () => {
   assert.match(first.font, /^700 /)
 })
 
-t('no Korean name: English first name on the first line, last name on the second', () => {
+t('no Korean name: the separately entered first and last name are used as they are', () => {
+  const out = drawn({
+    ...PAYLOAD,
+    koreanName: null,
+    englishName: 'Maria De Leon',
+    englishFirstName: 'Maria',
+    englishLastName: 'De Leon',
+  })
+  const names = out.filter((t) => t.y === 81 || t.y === 125)
+  assert.deepStrictEqual(names.map((t) => [t.text, t.y]), [['Maria', 81], ['De Leon', 125]])
+})
+
+t('with a Korean name, the second line is the whole English name', () => {
+  const out = drawn({ ...PAYLOAD, englishFirstName: 'Minjun', englishLastName: 'Kim' })
+  assert.ok(out.some((t) => t.text === 'Minjun Kim' && t.y === 125))
+})
+
+t('no Korean name and no parts (registered before): the whole name is split', () => {
   const out = drawn({ ...PAYLOAD, koreanName: null })
   const names = out.filter((t) => t.y === 81 || t.y === 125)
   assert.deepStrictEqual(names.map((t) => [t.text, t.y]), [['Minjun', 81], ['Kim', 125]])
@@ -271,13 +288,21 @@ t('a one-word English name (and no Korean one) fills only the first line', () =>
 })
 
 t('splitEnglishName: last word is the surname, a suffix stays with it', () => {
-  const { splitEnglishName } = load()
+  const { splitEnglishName } = require('../.tmp-test/names.js')
   assert.deepStrictEqual(splitEnglishName('Minjun Kim'), ['Minjun', 'Kim'])
   assert.deepStrictEqual(splitEnglishName('  Mary   Anne Smith '), ['Mary Anne', 'Smith'])
   assert.deepStrictEqual(splitEnglishName('John Smith Jr.'), ['John', 'Smith Jr.'])
   assert.deepStrictEqual(splitEnglishName('Henry Ford III'), ['Henry', 'Ford III'])
   assert.deepStrictEqual(splitEnglishName('Jr'), ['Jr', null])
   assert.deepStrictEqual(splitEnglishName('Grace'), ['Grace', null])
+})
+
+t('joinEnglishName: "First Last", skipping empty parts', () => {
+  const { joinEnglishName } = require('../.tmp-test/names.js')
+  assert.strictEqual(joinEnglishName('Maria', 'De Leon'), 'Maria De Leon')
+  assert.strictEqual(joinEnglishName(' Grace ', null), 'Grace')
+  assert.strictEqual(joinEnglishName('', '  Kim'), 'Kim')
+  assert.strictEqual(joinEnglishName(null, ''), null)
 })
 
 t('grade and code are drawn; no date or time', () => {

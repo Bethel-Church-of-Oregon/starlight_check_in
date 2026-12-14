@@ -1,7 +1,11 @@
 export interface Student {
   id: string
   korean_name: string | null
+  /** The whole English name, "First Last" — what screens and search use. */
   english_name: string | null
+  /** Null for students registered before first/last were asked separately. */
+  english_first_name?: string | null
+  english_last_name?: string | null
   grade: string
   gender: string | null
   birthdate: string | null
@@ -78,6 +82,9 @@ export interface AppSettings {
 export interface LabelPayload {
   koreanName: string | null
   englishName: string | null
+  /** Absent for students registered before first/last were separate. */
+  englishFirstName?: string | null
+  englishLastName?: string | null
   grade: string | null
   securityCode: string
   checkedInAt: string

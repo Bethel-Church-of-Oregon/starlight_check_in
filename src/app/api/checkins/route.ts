@@ -37,7 +37,8 @@ export async function POST(request: NextRequest) {
   const sessionDate = sessionDateIn(settings.general.timezone)
 
   const studentRows = await sql`
-    select id, korean_name, english_name, grade, allergies, medical_notes
+    select id, korean_name, english_name, english_first_name, english_last_name,
+           grade, allergies, medical_notes
     from students where id = ${studentId}::uuid
   `
   if (studentRows.length === 0) {
@@ -47,6 +48,8 @@ export async function POST(request: NextRequest) {
     id: string
     korean_name: string | null
     english_name: string | null
+    english_first_name: string | null
+    english_last_name: string | null
     grade: string
   }
 
@@ -91,6 +94,8 @@ export async function POST(request: NextRequest) {
   const labelPayload: LabelPayload = {
     koreanName: student.korean_name,
     englishName: student.english_name,
+    englishFirstName: student.english_first_name,
+    englishLastName: student.english_last_name,
     grade: (checkIn.grade as string | null) ?? student.grade,
     securityCode: checkIn.security_code as string,
     checkedInAt: new Date(checkIn.checked_in_at as string).toISOString(),

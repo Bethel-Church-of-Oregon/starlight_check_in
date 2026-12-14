@@ -190,7 +190,8 @@ await t('registering a new student works without an admin session', async () => 
     method: 'POST',
     body: JSON.stringify({
       koreanName: `한서준${RUN}`,
-      englishName: `Seojun Han ${RUN}`,
+      englishFirstName: ' Seojun ',
+      englishLastName: `Han ${RUN}`,
       grade: '4th',
       guardianName: '한지영',
       guardianPhone: '360-555-7788',
@@ -199,13 +200,16 @@ await t('registering a new student works without an admin session', async () => 
   })
   assert.strictEqual(status, 201)
   assert.strictEqual(body.student.korean_name, `한서준${RUN}`)
+  assert.strictEqual(body.student.english_first_name, 'Seojun')
+  assert.strictEqual(body.student.english_last_name, `Han ${RUN}`)
+  assert.strictEqual(body.student.english_name, `Seojun Han ${RUN}`, 'whole name built from the parts')
   studentId = body.student.id
 })
 
 await t('a student with neither name is rejected', async () => {
   const { status, body } = await api('/api/students', {
     method: 'POST',
-    body: JSON.stringify({ koreanName: '  ', englishName: '', grade: '4th' }),
+    body: JSON.stringify({ koreanName: '  ', englishFirstName: ' ', englishLastName: '', grade: '4th' }),
   })
   assert.strictEqual(status, 400)
   assert.ok(body.error.includes('이름'))
@@ -222,10 +226,22 @@ await t('a student with no grade is rejected', async () => {
 await t('an English-only student is accepted', async () => {
   const { status, body } = await api('/api/students', {
     method: 'POST',
-    body: JSON.stringify({ englishName: 'Ashley Nolan', grade: '2nd' }),
+    body: JSON.stringify({ englishFirstName: 'Ashley', englishLastName: 'Nolan', grade: '2nd' }),
   })
   assert.strictEqual(status, 201)
   assert.strictEqual(body.student.korean_name, null)
+  assert.strictEqual(body.student.english_name, 'Ashley Nolan')
+})
+
+await t('an older page sending the whole English name still registers', async () => {
+  const { status, body } = await api('/api/students', {
+    method: 'POST',
+    body: JSON.stringify({ englishName: 'Maria De Leon', grade: '2nd' }),
+  })
+  assert.strictEqual(status, 201)
+  assert.strictEqual(body.student.english_name, 'Maria De Leon')
+  assert.strictEqual(body.student.english_first_name, null, 'parts unknown; the label splits')
+  assert.strictEqual(body.student.english_last_name, null)
 })
 
 await t('the new student is immediately searchable', async () => {
@@ -244,6 +260,8 @@ await t('checking in returns a label payload with a 4-character code', async () 
   assert.match(body.labelPayload.securityCode, /^[34679ACDEFGHJKMNPQRTUVWXY]{4}$/)
   assert.strictEqual(body.labelPayload.koreanName, `한서준${RUN}`)
   assert.strictEqual(body.labelPayload.englishName, `Seojun Han ${RUN}`)
+  assert.strictEqual(body.labelPayload.englishFirstName, 'Seojun')
+  assert.strictEqual(body.labelPayload.englishLastName, `Han ${RUN}`)
   assert.strictEqual(body.labelPayload.grade, '4th')
   assert.strictEqual(body.labelPayload.serviceName, undefined, 'no service on the label')
   assert.strictEqual(body.checkIn.service_id, undefined, 'no service column')
@@ -498,6 +516,21 @@ await t('a student can be edited and soft-deleted', async () => {
   })
   assert.strictEqual(edit.status, 200)
   assert.strictEqual(edit.body.student.grade, '5th')
+  assert.strictEqual(edit.body.student.english_first_name, 'Seojun', 'untouched name parts kept')
+
+  const rename = await api(`/api/students/${studentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ englishFirstName: 'Seo Jun', englishLastName: `Han-Lee ${RUN}` }),
+  })
+  assert.strictEqual(rename.status, 200)
+  assert.strictEqual(rename.body.student.english_name, `Seo Jun Han-Lee ${RUN}`, 'whole name follows the parts')
+
+  const oldPage = await api(`/api/students/${studentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ englishName: `Seojun Han ${RUN}` }),
+  })
+  assert.strictEqual(oldPage.body.student.english_name, `Seojun Han ${RUN}`)
+  assert.strictEqual(oldPage.body.student.english_first_name, null, 'stale parts dropped')
 
   const del = await api(`/api/students/${studentId}`, { method: 'DELETE' })
   assert.strictEqual(del.body.mode, 'soft')
