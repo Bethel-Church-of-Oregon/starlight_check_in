@@ -252,7 +252,12 @@ export async function prepareBrowserPrint(options: {
   })
 
   clearBrowserPrint()
-  const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }))
+  // Copy into a plain ArrayBuffer — TS's BlobPart rejects Uint8Array<ArrayBufferLike>.
+  const pdfBuffer = pdf.buffer.slice(
+    pdf.byteOffset,
+    pdf.byteOffset + pdf.byteLength
+  ) as ArrayBuffer
+  const url = URL.createObjectURL(new Blob([pdfBuffer], { type: 'application/pdf' }))
   const frame = document.createElement('iframe')
   frame.id = SHEET_ID
   frame.title = 'Label print'
