@@ -3,7 +3,7 @@
  * not a custom 62×90 the driver will remap).
  */
 const assert = require('node:assert')
-const { buildLabelPdf, brotherAirPrintPageMm } = require('../.tmp-test/label-pdf')
+const { buildLabelPdf, brotherAirPrintPageMm, evenMarginShiftMm } = require('../.tmp-test/label-pdf')
 
 let pass = 0
 const t = (name, fn) => {
@@ -57,7 +57,9 @@ t('PDF MediaBox is 62×100 mm, not Letter', () => {
   assert.ok(text.includes('%%EOF'))
 })
 
-t('label image is placed at true size, not stretched to the page', () => {
+t('62×90 on 62×100 is a 5 mm shift on the long axis (even L/R), not a scale', () => {
+  assert.strictEqual(evenMarginShiftMm(100, 90), 5)
+  assert.strictEqual(evenMarginShiftMm(62, 58.928), (62 - 58.928) / 2)
   const pdf = buildLabelPdf({
     jpeg,
     imageWidthPx: 1,
@@ -68,8 +70,9 @@ t('label image is placed at true size, not stretched to the page', () => {
     imageHeightMm: 90,
   })
   const text = Buffer.from(pdf).toString('latin1')
-  // 58.928 mm → 167.04 pt wide, 90 mm → 255.118 pt tall, top-aligned on ~100 mm page
-  assert.match(text, /167\.04 0 0 255\.118 4\.354 28\.346 cm/)
+  // Content stays 90 mm tall (255.118 pt); y shift ≈ 5 mm (14.173 pt)
+  assert.match(text, /167\.04 0 0 255\.118 4\.354 14\.173 cm/)
+  assert.ok(!text.includes('283.465 0 0 283.465'), 'must not stretch to fill 100 mm')
 })
 
 console.log(`\n${pass} passed\n`)

@@ -60,6 +60,15 @@ export function brotherAirPrintPageMm(
   return { widthMm: mediaWidthMm, heightMm: best }
 }
 
+/**
+ * Shift (mm) so content sits with even margins inside a larger page.
+ * e.g. 62×90 art on a 62×100 AirPrint page → 5 mm shift on the long axis.
+ * Never scale — only translate.
+ */
+export function evenMarginShiftMm(pageMm: number, contentMm: number): number {
+  return Math.max(0, (pageMm - contentMm) / 2)
+}
+
 /** Build a PDF: Brother-sized page, label image placed at real mm size. */
 export function buildLabelPdf(options: {
   jpeg: Uint8Array
@@ -73,12 +82,14 @@ export function buildLabelPdf(options: {
 }): Uint8Array {
   const pageW = mmToPt(options.pageWidthMm)
   const pageH = mmToPt(options.pageHeightMm)
-  const imgW = mmToPt(options.imageWidthMm ?? options.pageWidthMm)
-  const imgH = mmToPt(options.imageHeightMm ?? options.pageHeightMm)
-  // Centre across the tape; top-align along the feed so extra page length
-  // (e.g. 100 vs 90) is blank trailer, not a gap above the name.
-  const x = (pageW - imgW) / 2
-  const y = pageH - imgH
+  const contentWmm = options.imageWidthMm ?? options.pageWidthMm
+  const contentHmm = options.imageHeightMm ?? options.pageHeightMm
+  const imgW = mmToPt(contentWmm)
+  const imgH = mmToPt(contentHmm)
+  // Shift only (no scale): even left/right and leading/trailing margins when
+  // AirPrint's page is larger than the designed label (62×100 vs 62×90).
+  const x = mmToPt(evenMarginShiftMm(options.pageWidthMm, contentWmm))
+  const y = mmToPt(evenMarginShiftMm(options.pageHeightMm, contentHmm))
   const { jpeg, imageWidthPx, imageHeightPx } = options
 
   const objects: Uint8Array[] = []

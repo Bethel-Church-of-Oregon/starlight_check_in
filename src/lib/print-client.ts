@@ -253,7 +253,8 @@ export async function prepareBrowserPrint(options: {
     )
   )
   const jpeg = new Uint8Array(await jpegBlob.arrayBuffer())
-  // Canvas is printableDots wide (≈58.9 mm on 62 mm tape), labelLength tall.
+  // Designed label stays 62×90 (tape × length). AirPrint page may be 62×100 —
+  // buildLabelPdf shifts the art so left/right margins stay even (no scale).
   const { printableDots } = mediaSpec(mediaWidthMm)
   const printableWidthMm = (printableDots / 300) * 25.4
   const page = brotherAirPrintPageMm(mediaWidthMm, labelLengthMm)
