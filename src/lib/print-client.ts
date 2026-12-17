@@ -11,8 +11,8 @@
  */
 
 import { assembleJob } from './brother'
-import { mmToDots, renderLabelPrintImage, renderLabelStream, waitForFonts } from './label'
-import { mediaSpec } from './raster'
+import { buildLabelPdf } from './label-pdf'
+import { renderLabelPrintCanvas, renderLabelStream, waitForFonts } from './label'
 import type { LabelPayload, LabelSettings, PrinterSettings } from './types'
 
 /** One of the printers the bridge drives (from its config.json). */
@@ -207,17 +207,20 @@ export async function fetchBridgeStatus(
 //
 // When the bridge is down the iPad can still reach the QL-820NWBc over
 // AirPrint. That needs a tap on "Print" in Safari's dialog, so it is the
-// fallback, not the default. The label goes into a hidden element that only
-// the print stylesheet shows (globals.css, #starlight-print-sheet).
+// fallback, not the default.
 //
-// It is prepared ahead of time because Safari may ignore window.print() that
-// does not come straight from a tap: with the sheet ready, the button's click
-// handler can call window.print() synchronously.
+// We do NOT print HTML with `@page { size: …mm }`. Safari ignores that for
+// AirPrint and often sends Letter, which reconfigures the Brother QL's media
+// away from the label roll. Instead we build a one-page PDF whose MediaBox is
+// the real tape size (e.g. 62×90 mm) and print that from a hidden iframe.
+//
+// It is prepared ahead of time because Safari may ignore print() that does
+// not come straight from a tap: with the iframe ready, the button's click
+// handler can call print() synchronously.
 
 const SHEET_ID = 'starlight-print-sheet'
-const PAGE_STYLE_ID = 'starlight-print-page'
 
-/** Render the label and put it in the hidden print sheet. */
+/** Render the label into a sized PDF and load it in a hidden iframe. */
 export async function prepareBrowserPrint(options: {
   payload: LabelPayload
   label: LabelSettings
@@ -225,55 +228,75 @@ export async function prepareBrowserPrint(options: {
 }): Promise<void> {
   await waitForFonts()
   const { mediaWidthMm, labelLengthMm } = options.printer
-  const blob = await renderLabelPrintImage({
+  const canvas = renderLabelPrintCanvas({
     payload: options.payload,
     label: options.label,
     mediaWidthMm,
     labelLengthMm,
   })
 
-  const image = new Image()
-  image.alt = ''
-  image.src = URL.createObjectURL(blob)
-  await image.decode().catch(() => {})
-
-  // The image is the printable area of the tape (a few mm narrower than the
-  // tape itself), at the configured label length. A hair shorter than the
-  // page, so rounding never spills a blank second label.
-  const { printableDots } = mediaSpec(mediaWidthMm)
-  const lengthDots = Math.max(100, mmToDots(labelLengthMm))
-  const heightMm = Math.max(10, (lengthDots / 300) * 25.4 - 1)
-  const widthMm = (heightMm * printableDots) / lengthDots
-  image.style.width = `${widthMm.toFixed(2)}mm`
-  image.style.height = `${heightMm.toFixed(2)}mm`
+  const jpegBlob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('JPEG encode failed'))),
+      'image/jpeg',
+      0.92
+    )
+  )
+  const jpeg = new Uint8Array(await jpegBlob.arrayBuffer())
+  const pdf = buildLabelPdf({
+    jpeg,
+    imageWidthPx: canvas.width,
+    imageHeightPx: canvas.height,
+    pageWidthMm: mediaWidthMm,
+    pageHeightMm: labelLengthMm,
+  })
 
   clearBrowserPrint()
-  const sheet = document.createElement('div')
-  sheet.id = SHEET_ID
-  sheet.appendChild(image)
-  document.body.appendChild(sheet)
+  const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }))
+  const frame = document.createElement('iframe')
+  frame.id = SHEET_ID
+  frame.title = 'Label print'
+  frame.src = url
+  frame.setAttribute('aria-hidden', 'true')
+  // Off-screen but still a real layout box — some WebKits skip print() on
+  // display:none iframes. Keep the PDF blob URL on the element for cleanup.
+  frame.dataset.pdfUrl = url
+  frame.style.cssText =
+    'position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0;border:0;pointer-events:none;'
+  document.body.appendChild(frame)
 
-  const style = document.createElement('style')
-  style.id = PAGE_STYLE_ID
-  style.textContent = `@page { size: ${mediaWidthMm}mm ${labelLengthMm}mm; margin: 0; }`
-  document.head.appendChild(style)
+  // Blob PDFs usually fire `load`; Safari sometimes skips it for
+  // application/pdf iframes. Either way the frame is printable shortly after.
+  await new Promise<void>((resolve) => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      resolve()
+    }
+    frame.addEventListener('load', finish, { once: true })
+    window.setTimeout(finish, 500)
+  })
 }
 
 export function browserPrintReady(): boolean {
-  return typeof document !== 'undefined' && Boolean(document.getElementById(SHEET_ID))
+  if (typeof document === 'undefined') return false
+  const frame = document.getElementById(SHEET_ID) as HTMLIFrameElement | null
+  return Boolean(frame?.contentWindow)
 }
 
 /** Open the print dialog. Call it straight from a tap where possible. */
 export function openBrowserPrint(): void {
-  if (browserPrintReady()) window.print()
+  const frame = document.getElementById(SHEET_ID) as HTMLIFrameElement | null
+  const target = frame?.contentWindow
+  if (target) target.print()
 }
 
 /** Take the prepared label out of the page again. */
 export function clearBrowserPrint(): void {
   if (typeof document === 'undefined') return
-  const sheet = document.getElementById(SHEET_ID)
-  const image = sheet?.querySelector('img')
-  if (image?.src.startsWith('blob:')) URL.revokeObjectURL(image.src)
-  sheet?.remove()
-  document.getElementById(PAGE_STYLE_ID)?.remove()
+  const frame = document.getElementById(SHEET_ID) as HTMLIFrameElement | null
+  const url = frame?.dataset.pdfUrl
+  if (url) URL.revokeObjectURL(url)
+  frame?.remove()
 }

@@ -243,18 +243,27 @@ export function renderLabelStream(options: {
 }
 
 /**
- * PNG of the label as it lies on the tape (tape width across, label length
- * down), for printing through the browser's own print dialog (AirPrint) when
- * the bridge cannot be reached. Same pixels as the raster job, minus the
- * black/white threshold: the printer driver does its own dithering.
+ * Label as it lies on the tape (tape width across, label length down). Same
+ * pixels as the raster job, minus the black/white threshold — the AirPrint
+ * driver does its own dithering.
  */
+export function renderLabelPrintCanvas(options: {
+  payload: LabelPayload
+  label: LabelSettings
+  mediaWidthMm: number
+  labelLengthMm: number
+}): HTMLCanvasElement {
+  return drawTapeCanvas(options, false).canvas
+}
+
+/** PNG of {@link renderLabelPrintCanvas}, for callers that want a blob. */
 export function renderLabelPrintImage(options: {
   payload: LabelPayload
   label: LabelSettings
   mediaWidthMm: number
   labelLengthMm: number
 }): Promise<Blob> {
-  const { canvas } = drawTapeCanvas(options, false)
+  const canvas = renderLabelPrintCanvas(options)
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png')
   )

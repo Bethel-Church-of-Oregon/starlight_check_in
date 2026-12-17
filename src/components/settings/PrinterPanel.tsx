@@ -150,9 +150,9 @@ export default function PrinterPanel({
     }
   }
 
-  // The fallback the check-in screen uses when the bridge is down, so it can
-  // be tried out (and the paper size picked in the dialog) before a Sunday
-  // needs it.
+  // The fallback the check-in screen uses when the bridge is down. Builds a
+  // PDF sized to the tape (not Letter) so AirPrint does not reconfigure the
+  // QL's media — try it once before a Sunday needs it.
   const testAirPrint = async () => {
     setMessage(null)
     if (dirty) {

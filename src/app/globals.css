@@ -894,31 +894,5 @@ button {
   * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }
 
-/* ---- browser printing (AirPrint fallback, see print-client.ts) ----------
-   The label sheet is only ever visible on paper, and on paper it is the
-   only thing there. */
-#starlight-print-sheet {
-  display: none;
-}
-
-@media print {
-  html,
-  body {
-    height: auto;
-    background: #fff !important;
-  }
-
-  body > *:not(#starlight-print-sheet) {
-    display: none !important;
-  }
-
-  #starlight-print-sheet {
-    display: flex;
-    justify-content: center;
-    break-inside: avoid;
-  }
-
-  #starlight-print-sheet img {
-    display: block;
-  }
-}
+/* AirPrint fallback prints a PDF from a hidden iframe (print-client.ts),
+   not this page — no @media print rules needed here. */
