@@ -116,7 +116,8 @@ export default function CheckInScreen() {
         printer: args.printer,
       })
       setFallbackReady(true)
-      openBrowserPrint()
+      // May no-op without a fresh tap (share/print need a user gesture); button still works.
+      void openBrowserPrint()
     } catch {
       setPrintError('AirPrint용 이름표를 만들지 못했습니다.')
       setPrintPhase('failed')
@@ -260,7 +261,7 @@ export default function CheckInScreen() {
               type="button"
               className="btn btnLarge btnPrimary"
               disabled={!fallbackReady}
-              onClick={openBrowserPrint}
+              onClick={() => void openBrowserPrint()}
             >
               {fallbackReady ? <PrinterIcon size={18} /> : <span className="spinner" />} AirPrint로 인쇄
             </button>
@@ -400,7 +401,7 @@ function printStatusText(phase: PrintPhase, error: string | null, printerName: s
     case 'failed':
       return error ?? '인쇄에 실패했습니다'
     case 'fallback':
-      return '브릿지에 연결할 수 없어 AirPrint로 인쇄합니다 — 인쇄 창에서 프린터를 고르고 [프린트]를 눌러 주세요'
+      return '브릿지에 연결할 수 없어 AirPrint로 인쇄합니다 — 공유 시트에서 [프린트]를 고르세요 (Safari 머리글/바닥글이 있으면 끄세요)'
   }
 }
 

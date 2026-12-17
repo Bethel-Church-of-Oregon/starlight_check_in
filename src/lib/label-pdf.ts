@@ -1,10 +1,14 @@
 /**
- * Minimal one-page PDF with a JPEG image and an exact MediaBox.
+ * Minimal one-page PDF for AirPrint fallback on Brother QL printers.
  *
- * Safari's HTML `@page { size: …mm }` is ignored for AirPrint and often
- * defaults to Letter — which reconfigures a Brother QL's loaded media.
- * A PDF whose MediaBox is the real label size (e.g. 62×90 mm) is what
- * AirPrint actually hands the printer as the page size.
+ * Safari ignores HTML `@page { size: …mm }` and often defaults to Letter.
+ * A PDF MediaBox is respected — but only if it matches a size the QL's
+ * AirPrint service actually advertises. Custom sizes like 62×90 are remapped
+ * (often wrongly). We snap to a Brother-known size and place the label at its
+ * true millimetre size inside that page so nothing is stretched.
+ *
+ * Brother Print Service / AirPrint sizes for QL-8xx (see Brother FAQ):
+ * 17×54, 17×87, 23×23, 29×90, 38×90, 54×29, 60×86, 62×29, 62×100, …
  */
 
 function mmToPt(mm: number): number {
@@ -15,16 +19,66 @@ function encoder(): TextEncoder {
   return new TextEncoder()
 }
 
-/** Build a PDF: one page of `pageWidthMm` × `pageHeightMm`, image filling it. */
+/**
+ * Die-cut / fixed lengths AirPrint knows for each tape width (mm).
+ * Continuous "× 1 m" sizes are omitted — a metre-long page is useless for a
+ * name tag; we prefer the nearest fixed length that still fits the label.
+ */
+const AIRPRINT_LENGTHS_MM: Record<number, number[]> = {
+  17: [54, 87],
+  23: [23],
+  29: [42, 90],
+  38: [90],
+  39: [48],
+  52: [29],
+  54: [29],
+  60: [86],
+  62: [29, 100],
+}
+
+/**
+ * Page size AirPrint should select for this tape + label length.
+ * Prefer the shortest Brother length that is ≥ the configured label length
+ * (so a 90 mm label on 62 mm tape becomes 62×100, not 62×29).
+ */
+export function brotherAirPrintPageMm(
+  mediaWidthMm: number,
+  labelLengthMm: number
+): { widthMm: number; heightMm: number } {
+  const lengths = AIRPRINT_LENGTHS_MM[mediaWidthMm]
+  if (!lengths?.length) {
+    return { widthMm: mediaWidthMm, heightMm: labelLengthMm }
+  }
+  const fit = lengths.filter((L) => L + 0.5 >= labelLengthMm)
+  const pool = fit.length ? fit : lengths
+  let best = pool[0]
+  for (const L of pool) {
+    if (Math.abs(L - labelLengthMm) < Math.abs(best - labelLengthMm)) best = L
+  }
+  // When several fit, take the shortest so we do not over-feed blank tape.
+  if (fit.length) best = Math.min(...fit)
+  return { widthMm: mediaWidthMm, heightMm: best }
+}
+
+/** Build a PDF: Brother-sized page, label image placed at real mm size. */
 export function buildLabelPdf(options: {
   jpeg: Uint8Array
   imageWidthPx: number
   imageHeightPx: number
   pageWidthMm: number
   pageHeightMm: number
+  /** Physical drawn size; defaults to the full page. */
+  imageWidthMm?: number
+  imageHeightMm?: number
 }): Uint8Array {
   const pageW = mmToPt(options.pageWidthMm)
   const pageH = mmToPt(options.pageHeightMm)
+  const imgW = mmToPt(options.imageWidthMm ?? options.pageWidthMm)
+  const imgH = mmToPt(options.imageHeightMm ?? options.pageHeightMm)
+  // Centre across the tape; top-align along the feed so extra page length
+  // (e.g. 100 vs 90) is blank trailer, not a gap above the name.
+  const x = (pageW - imgW) / 2
+  const y = pageH - imgH
   const { jpeg, imageWidthPx, imageHeightPx } = options
 
   const objects: Uint8Array[] = []
@@ -41,7 +95,7 @@ export function buildLabelPdf(options: {
   )
 
   const contentStream = encoder().encode(
-    `q\n${fmt(pageW)} 0 0 ${fmt(pageH)} 0 0 cm\n/Im0 Do\nQ\n`
+    `q\n${fmt(imgW)} 0 0 ${fmt(imgH)} ${fmt(x)} ${fmt(y)} cm\n/Im0 Do\nQ\n`
   )
   const contents = add(
     concat(
@@ -58,7 +112,6 @@ export function buildLabelPdf(options: {
   )
   const image = add(concat(imageDict, jpeg, encoder().encode('\nendstream\n')))
 
-  // Object numbers are fixed above (1…5); keep the writes honest if reordered.
   void catalog
   void page
   void contents
@@ -85,7 +138,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
 function assemblePdf(objects: Uint8Array[]): Uint8Array {
   const header = encoder().encode('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')
   const chunks: Uint8Array[] = [header]
-  const offsets: number[] = [0] // object 0 is the free entry
+  const offsets: number[] = [0]
   let offset = header.byteLength
 
   for (let i = 0; i < objects.length; i++) {

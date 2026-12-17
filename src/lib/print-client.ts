@@ -11,8 +11,9 @@
  */
 
 import { assembleJob } from './brother'
-import { buildLabelPdf } from './label-pdf'
+import { brotherAirPrintPageMm, buildLabelPdf } from './label-pdf'
 import { renderLabelPrintCanvas, renderLabelStream, waitForFonts } from './label'
+import { mediaSpec } from './raster'
 import type { LabelPayload, LabelSettings, PrinterSettings } from './types'
 
 /** One of the printers the bridge drives (from its config.json). */
@@ -203,24 +204,33 @@ export async function fetchBridgeStatus(
   }
 }
 
-// --- fallback: the browser's own print dialog (AirPrint) --------------------
+// --- fallback: AirPrint via a sized PDF (not the HTML page) -----------------
 //
-// When the bridge is down the iPad can still reach the QL-820NWBc over
-// AirPrint. That needs a tap on "Print" in Safari's dialog, so it is the
-// fallback, not the default.
+// When the bridge is down the iPad can still reach the QL over AirPrint.
 //
-// We do NOT print HTML with `@page { size: …mm }`. Safari ignores that for
-// AirPrint and often sends Letter, which reconfigures the Brother QL's media
-// away from the label roll. Instead we build a one-page PDF whose MediaBox is
-// the real tape size (e.g. 62×90 mm) and print that from a hidden iframe.
+// Do NOT print the app document (window.print / iframe.print on iOS). Safari
+// then prints the whole UI with its date/URL headers and footers, ignores our
+// label MediaBox, and often picks Letter / the wrong roll size.
 //
-// It is prepared ahead of time because Safari may ignore print() that does
-// not come straight from a tap: with the iframe ready, the button's click
-// handler can call print() synchronously.
+// Instead we build a one-page PDF whose MediaBox is a size the QL's AirPrint
+// service lists (e.g. 62×100 — there is no 62×90), place the label at true mm
+// size, and hand that PDF to the system: share-sheet → Print on iPad, or open
+// the PDF and print it on desktop. Call openBrowserPrint() from a tap.
 
 const SHEET_ID = 'starlight-print-sheet'
 
-/** Render the label into a sized PDF and load it in a hidden iframe. */
+/** Prepared PDF for the share / open-print path. */
+let preparedPdf: { url: string; file: File } | null = null
+
+function isIosClient(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  )
+}
+
+/** Render the label into a Brother-sized PDF and keep it ready to share/print. */
 export async function prepareBrowserPrint(options: {
   payload: LabelPayload
   label: LabelSettings
@@ -243,12 +253,18 @@ export async function prepareBrowserPrint(options: {
     )
   )
   const jpeg = new Uint8Array(await jpegBlob.arrayBuffer())
+  // Canvas is printableDots wide (≈58.9 mm on 62 mm tape), labelLength tall.
+  const { printableDots } = mediaSpec(mediaWidthMm)
+  const printableWidthMm = (printableDots / 300) * 25.4
+  const page = brotherAirPrintPageMm(mediaWidthMm, labelLengthMm)
   const pdf = buildLabelPdf({
     jpeg,
     imageWidthPx: canvas.width,
     imageHeightPx: canvas.height,
-    pageWidthMm: mediaWidthMm,
-    pageHeightMm: labelLengthMm,
+    pageWidthMm: page.widthMm,
+    pageHeightMm: page.heightMm,
+    imageWidthMm: printableWidthMm,
+    imageHeightMm: labelLengthMm,
   })
 
   clearBrowserPrint()
@@ -257,51 +273,65 @@ export async function prepareBrowserPrint(options: {
     pdf.byteOffset,
     pdf.byteOffset + pdf.byteLength
   ) as ArrayBuffer
-  const url = URL.createObjectURL(new Blob([pdfBuffer], { type: 'application/pdf' }))
-  const frame = document.createElement('iframe')
-  frame.id = SHEET_ID
-  frame.title = 'Label print'
-  frame.src = url
-  frame.setAttribute('aria-hidden', 'true')
-  // Off-screen but still a real layout box — some WebKits skip print() on
-  // display:none iframes. Keep the PDF blob URL on the element for cleanup.
-  frame.dataset.pdfUrl = url
-  frame.style.cssText =
-    'position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0;border:0;pointer-events:none;'
-  document.body.appendChild(frame)
+  const file = new File([pdfBuffer], 'starlight-label.pdf', { type: 'application/pdf' })
+  const url = URL.createObjectURL(file)
+  preparedPdf = { url, file }
 
-  // Blob PDFs usually fire `load`; Safari sometimes skips it for
-  // application/pdf iframes. Either way the frame is printable shortly after.
-  await new Promise<void>((resolve) => {
-    let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      resolve()
-    }
-    frame.addEventListener('load', finish, { once: true })
-    window.setTimeout(finish, 500)
-  })
+  // Marker so browserPrintReady() stays a simple DOM check for callers.
+  const marker = document.createElement('div')
+  marker.id = SHEET_ID
+  marker.hidden = true
+  marker.dataset.pdfUrl = url
+  document.body.appendChild(marker)
 }
 
 export function browserPrintReady(): boolean {
-  if (typeof document === 'undefined') return false
-  const frame = document.getElementById(SHEET_ID) as HTMLIFrameElement | null
-  return Boolean(frame?.contentWindow)
+  return Boolean(preparedPdf?.file && typeof document !== 'undefined' && document.getElementById(SHEET_ID))
 }
 
-/** Open the print dialog. Call it straight from a tap where possible. */
-export function openBrowserPrint(): void {
-  const frame = document.getElementById(SHEET_ID) as HTMLIFrameElement | null
-  const target = frame?.contentWindow
-  if (target) target.print()
+/**
+ * Hand the prepared PDF to the system print UI. Must run from a tap:
+ * iPad uses the share sheet (Print); elsewhere opens the PDF and prints it.
+ */
+export async function openBrowserPrint(): Promise<void> {
+  if (!preparedPdf) return
+  const { url, file } = preparedPdf
+
+  // iPad: share sheet → Print. Avoids printing the app chrome + Safari headers.
+  if (isIosClient() && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: '이름표' })
+      return
+    } catch (err) {
+      // User dismissed the sheet — not an error. Anything else: try opening the PDF.
+      if (err instanceof DOMException && err.name === 'AbortError') return
+    }
+  }
+
+  // Open the PDF itself (not the app page), then print — no URL header/footer.
+  const viewer = window.open(url, '_blank')
+  if (viewer) {
+    const tryPrint = () => {
+      try {
+        viewer.focus()
+        viewer.print()
+      } catch {
+        /* viewer may still be loading */
+      }
+    }
+    viewer.addEventListener('load', tryPrint)
+    window.setTimeout(tryPrint, 700)
+    return
+  }
+
+  // Popup blocked: navigate this tab to the PDF so the user can print from there.
+  window.location.assign(url)
 }
 
 /** Take the prepared label out of the page again. */
 export function clearBrowserPrint(): void {
+  if (preparedPdf?.url) URL.revokeObjectURL(preparedPdf.url)
+  preparedPdf = null
   if (typeof document === 'undefined') return
-  const frame = document.getElementById(SHEET_ID) as HTMLIFrameElement | null
-  const url = frame?.dataset.pdfUrl
-  if (url) URL.revokeObjectURL(url)
-  frame?.remove()
+  document.getElementById(SHEET_ID)?.remove()
 }

@@ -165,7 +165,7 @@ export default function PrinterPanel({
         label,
         printer,
       })
-      openBrowserPrint()
+      await openBrowserPrint()
     } catch (error) {
       setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'AirPrint 테스트 실패' })
     }

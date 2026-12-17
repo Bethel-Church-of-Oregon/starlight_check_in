@@ -1,10 +1,9 @@
 /**
- * AirPrint fallback PDF must carry the real label MediaBox (not Letter).
- * Safari ignores HTML `@page` size and otherwise defaults to Letter, which
- * reconfigures a Brother QL away from the label roll.
+ * AirPrint fallback PDF must use a Brother-advertised MediaBox (not Letter,
+ * not a custom 62×90 the driver will remap).
  */
 const assert = require('node:assert')
-const { buildLabelPdf } = require('../.tmp-test/label-pdf')
+const { buildLabelPdf, brotherAirPrintPageMm } = require('../.tmp-test/label-pdf')
 
 let pass = 0
 const t = (name, fn) => {
@@ -30,34 +29,47 @@ const jpeg = Uint8Array.from([
 
 console.log('\nlabel-pdf\n')
 
-t('PDF opens with a 62×90 mm MediaBox (not Letter)', () => {
+t('62 mm tape + 90 mm label snaps to Brother 62×100 (not custom 62×90)', () => {
+  assert.deepStrictEqual(brotherAirPrintPageMm(62, 90), { widthMm: 62, heightMm: 100 })
+})
+
+t('29 mm tape + 90 mm label is an exact Brother size', () => {
+  assert.deepStrictEqual(brotherAirPrintPageMm(29, 90), { widthMm: 29, heightMm: 90 })
+})
+
+t('PDF MediaBox is 62×100 mm, not Letter', () => {
+  const page = brotherAirPrintPageMm(62, 90)
+  const pdf = buildLabelPdf({
+    jpeg,
+    imageWidthPx: 1,
+    imageHeightPx: 1,
+    pageWidthMm: page.widthMm,
+    pageHeightMm: page.heightMm,
+    imageWidthMm: 58.928,
+    imageHeightMm: 90,
+  })
+  const text = Buffer.from(pdf).toString('latin1')
+  assert.ok(text.startsWith('%PDF-1.4'), 'PDF header')
+  // 62 mm = 175.748 pt, 100 mm = 283.465 pt. Letter would be 612×792.
+  assert.match(text, /\/MediaBox \[0 0 175\.748 283\.465\]/)
+  assert.ok(!/\/MediaBox \[0 0 612/.test(text), 'must not use Letter')
+  assert.ok(text.includes('DCTDecode'), 'JPEG image stream')
+  assert.ok(text.includes('%%EOF'))
+})
+
+t('label image is placed at true size, not stretched to the page', () => {
   const pdf = buildLabelPdf({
     jpeg,
     imageWidthPx: 1,
     imageHeightPx: 1,
     pageWidthMm: 62,
-    pageHeightMm: 90,
+    pageHeightMm: 100,
+    imageWidthMm: 58.928,
+    imageHeightMm: 90,
   })
   const text = Buffer.from(pdf).toString('latin1')
-  assert.ok(text.startsWith('%PDF-1.4'), 'PDF header')
-  // 62 mm = 175.748 pt, 90 mm = 255.118 pt. Letter would be 612×792.
-  assert.match(text, /\/MediaBox \[0 0 175\.748 255\.118\]/)
-  assert.ok(!text.includes('612'), 'must not use Letter width in points')
-  assert.ok(text.includes('DCTDecode'), 'JPEG image stream')
-  assert.ok(text.includes('%%EOF'))
-})
-
-t('a different tape size changes the MediaBox', () => {
-  const pdf = buildLabelPdf({
-    jpeg,
-    imageWidthPx: 1,
-    imageHeightPx: 1,
-    pageWidthMm: 29,
-    pageHeightMm: 90,
-  })
-  const text = Buffer.from(pdf).toString('latin1')
-  // 29 mm = 82.205 pt
-  assert.match(text, /\/MediaBox \[0 0 82\.205 255\.118\]/)
+  // 58.928 mm → 167.04 pt wide, 90 mm → 255.118 pt tall, top-aligned on ~100 mm page
+  assert.match(text, /167\.04 0 0 255\.118 4\.354 28\.346 cm/)
 })
 
 console.log(`\n${pass} passed\n`)
