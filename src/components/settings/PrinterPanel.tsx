@@ -20,8 +20,8 @@ import { useVisiblePolling } from '@/lib/use-visible-polling'
 import { Notice, Panel, Stat, Toggle } from './shared'
 
 const SAMPLE: LabelPayload = {
-  koreanName: '이재은',
-  englishName: 'Sam Lee',
+  koreanName: '한글 이름',
+  englishName: 'English Name',
   grade: '3rd',
   securityCode: 'H7KM',
   checkedInAt: new Date().toISOString(),
