@@ -214,6 +214,7 @@ export default function SearchScreen() {
           <div className="emptyState">
             <div style={{ marginBottom: 16 }}>
               “{searchedFor}”와 일치하는 학생이 없습니다.
+              <div style={{ marginTop: 4 }}>No student found for “{searchedFor}”.</div>
             </div>
             <button type="button" className="btn btnPrimary btnLarge" onClick={addPerson}>
               <PlusIcon size={18} />
@@ -226,6 +227,7 @@ export default function SearchScreen() {
       {!loading && searchedFor === '' && results.length === 0 && (
         <div style={{ textAlign: 'center', color: 'rgba(255,255,255,0.85)', fontSize: 15 }}>
           이름을 입력하면 바로 찾아드려요
+          <div style={{ marginTop: 4 }}>Start typing a name to find your child</div>
         </div>
       )}
     </div>

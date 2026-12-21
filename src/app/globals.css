@@ -256,6 +256,29 @@ button {
   overflow: hidden;
 }
 
+/* 한국어 | English switch (new student form). */
+.langToggle {
+  display: inline-flex;
+  border: 1px solid var(--chrome-border);
+  border-radius: 6px;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.langToggle button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  background: #fff;
+  color: var(--chrome-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+.langToggle button + button { border-left: 1px solid var(--chrome-border); }
+.langToggle button[aria-pressed='true'] {
+  background: var(--blue);
+  color: #fff;
+}
+
 .cardHeader {
   background: var(--card-header);
   padding: 14px 18px;
