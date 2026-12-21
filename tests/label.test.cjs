@@ -258,6 +258,20 @@ t('Korean name on the big first line, English name on the second', () => {
   assert.match(first.font, /^700 /)
 })
 
+t('a long name shrinks the first line from the top, not towards the line below', () => {
+  const long = '가'.repeat(40) // wider than the first line at any size in the stub
+  const out = drawn({ ...PAYLOAD, koreanName: long })
+  const first = out.find((t) => t.text === long)
+  const size = px(first)
+  assert.ok(size < 64, 'shrunk')
+  assert.ok(first.y < 81, 'baseline moves up')
+  // The stub has no glyph metrics, so the code assumes ascent = 0.75 × size:
+  // the top of the letters stays where a full-size (64px) line has it.
+  assert.ok(Math.abs((first.y - 0.75 * size) - (81 - 0.75 * 64)) < 0.01, 'top kept')
+  const second = out.find((t) => t.text === PAYLOAD.englishName)
+  assert.strictEqual(second.y, 125, 'the second line does not move')
+})
+
 t('no Korean name: the separately entered first and last name are used as they are', () => {
   const out = drawn({
     ...PAYLOAD,

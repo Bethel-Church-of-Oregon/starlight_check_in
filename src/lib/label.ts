@@ -107,19 +107,35 @@ export function drawLabel(
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'left'
 
-  /** Text whose ink starts at `left` (ref units), shrunk to end by `maxRight` (px). */
+  /**
+   * Text whose ink starts at `left` (ref units), shrunk to end by `maxRight`
+   * (px). A shrunk line normally keeps its baseline; with `keepTop` it keeps
+   * the top of its letters where the full-size line would have them instead,
+   * so a long name hangs from the top rather than sinking towards the line
+   * below.
+   */
   const line = (
     text: string,
     spec: { left: number; baseline: number; size: number; weight: number },
     maxRight: number,
-    sizeScale = 1
+    sizeScale = 1,
+    keepTop = false
   ) => {
     const left = fromLeft(spec.left)
-    const size = fitFontSize(ctx, text, maxRight - left, spec.size * s * sizeScale, spec.weight, stack)
+    const full = spec.size * s * sizeScale
+    const size = fitFontSize(ctx, text, maxRight - left, full, spec.weight, stack)
     ctx.font = `${spec.weight} ${size}px ${stack}`
+    const metrics = ctx.measureText(text)
     // Place the ink, not the advance box, where the design has it.
-    const inset = ctx.measureText(text).actualBoundingBoxLeft ?? 0
-    ctx.fillText(text, left + inset, spec.baseline * s)
+    const inset = metrics.actualBoundingBoxLeft ?? 0
+    let baseline = spec.baseline * s
+    if (keepTop && size < full) {
+      // Glyphs scale with the font size, so at full size this text's top
+      // would sit ascent × full/size above the baseline.
+      const ascent = metrics.actualBoundingBoxAscent ?? size * 0.75
+      baseline -= ascent * (full / size - 1)
+    }
+    ctx.fillText(text, left + inset, baseline)
   }
 
   const korean = settings.showKorean ? clean(payload.koreanName) : null
@@ -167,7 +183,8 @@ export function drawLabel(
   }
 
   // ---- names -----------------------------------------------------------------
-  if (first) line(first, LAYOUT.first, firstRight, scale)
+  // The big first line hangs from the top when a long name shrinks it.
+  if (first) line(first, LAYOUT.first, firstRight, scale, true)
   if (second) line(second, LAYOUT.second, fromRight(LAYOUT.right), scale)
 
   // ---- rule, grade, logo -------------------------------------------------------
