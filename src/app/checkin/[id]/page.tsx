@@ -18,8 +18,19 @@ import {
 import type { LabelPayload, LabelSettings, PrinterSettings, Student } from '@/lib/types'
 
 type Phase = 'loading' | 'select' | 'submitting' | 'confirm'
-/** 'fallback': the bridge was unreachable, so the label goes out via AirPrint. */
-type PrintPhase = 'idle' | 'rendering' | 'sending' | 'done' | 'failed' | 'skipped' | 'fallback'
+/**
+ * 'fallback': the bridge could not print it, so the label goes out via
+ * AirPrint from this iPad. 'airprinted': the share sheet / print dialog took it.
+ */
+type PrintPhase =
+  | 'idle'
+  | 'rendering'
+  | 'sending'
+  | 'done'
+  | 'failed'
+  | 'skipped'
+  | 'fallback'
+  | 'airprinted'
 
 interface PrintArgs {
   labelPayload: LabelPayload
@@ -65,8 +76,12 @@ export default function CheckInScreen() {
   const [printerName, setPrinterName] = useState<string | null>(null)
   /** What the label was made from, for drawing it again for AirPrint. */
   const lastArgs = useRef<PrintArgs | null>(null)
-  /** The AirPrint sheet is in the page and the button can print right away. */
+  /** The AirPrint PDF is made and the button can print right away. */
   const [fallbackReady, setFallbackReady] = useState(false)
+  /** Why the bridge did not print it: true = it never answered at all. */
+  const [bridgeDown, setBridgeDown] = useState(false)
+  /** The share sheet refused to open (iOS wants a fresh tap): ask again. */
+  const [airPrintRetry, setAirPrintRetry] = useState(false)
 
   // Do not leave a child's label sitting in the page after we leave it.
   useEffect(() => () => clearBrowserPrint(), [])
@@ -101,14 +116,16 @@ export default function CheckInScreen() {
   }, [history, app.general.timezone])
 
   // --- printing -------------------------------------------------------------
-  // Bridge unreachable: draw the label for the browser's print dialog and
-  // open it. Safari may ignore a print() that does not follow a tap, which
-  // is why the screen also shows an "AirPrint로 인쇄" button.
+  // The bridge could not print it: make the label as a PDF and show an
+  // "AirPrint로 인쇄" button. Nothing opens by itself — iOS only shows the
+  // share sheet straight after a tap, so the PDF is made now and the tap on
+  // the button hands it over with nothing left to wait for.
   const startFallback = useCallback(async () => {
     const args = lastArgs.current
     if (!args) return
     setPrintPhase('fallback')
     setFallbackReady(false)
+    setAirPrintRetry(false)
     try {
       await prepareBrowserPrint({
         payload: args.labelPayload,
@@ -116,12 +133,21 @@ export default function CheckInScreen() {
         printer: args.printer,
       })
       setFallbackReady(true)
-      // May no-op without a fresh tap (share/print need a user gesture); button still works.
-      void openBrowserPrint()
     } catch {
       setPrintError('AirPrint용 이름표를 만들지 못했습니다.')
       setPrintPhase('failed')
     }
+  }, [])
+
+  const airPrint = useCallback(() => {
+    // Called straight from the tap: no await before openBrowserPrint().
+    void openBrowserPrint().then((outcome) => {
+      if (outcome === 'shared' || outcome === 'opened') {
+        setPrintPhase('airprinted')
+      } else {
+        setAirPrintRetry(outcome === 'blocked')
+      }
+    })
   }, [])
 
   const send = useCallback(async () => {
@@ -134,7 +160,8 @@ export default function CheckInScreen() {
       setPrintPhase('done')
     } catch (err) {
       setPrintError(err instanceof Error ? err.message : '인쇄에 실패했습니다.')
-      if (err instanceof PrintError && err.bridgeDown) {
+      if (err instanceof PrintError && err.airPrintMayHelp) {
+        setBridgeDown(err.bridgeDown)
         await startFallback()
       } else {
         setPrintPhase('failed')
@@ -213,7 +240,7 @@ export default function CheckInScreen() {
 
   useEffect(() => {
     if (phase !== 'confirm' || returnSeconds === null) return
-    if (printPhase !== 'done' && printPhase !== 'skipped') return
+    if (printPhase !== 'done' && printPhase !== 'skipped' && printPhase !== 'airprinted') return
     const id = setTimeout(goHome, returnSeconds * 1000)
     return () => clearTimeout(id)
   }, [phase, returnSeconds, printPhase, goHome])
@@ -246,13 +273,13 @@ export default function CheckInScreen() {
 
         {result.alreadyCheckedIn && (
           <p className="confirmSmall" style={{ marginTop: 14 }}>
-            이미 체크인되어 있어서 이름표만 다시 인쇄했어요
+            이미 체크인되어 있어서 이름표만 다시 인쇄해요
           </p>
         )}
 
         <div className="confirmStatus" role="status">
           <PrinterIcon size={18} />
-          <span>{printStatusText(printPhase, printError, printerName)}</span>
+          <span>{printStatusText(printPhase, printError, printerName, bridgeDown, airPrintRetry)}</span>
         </div>
 
         {printPhase === 'fallback' ? (
@@ -261,7 +288,7 @@ export default function CheckInScreen() {
               type="button"
               className="btn btnLarge btnPrimary"
               disabled={!fallbackReady}
-              onClick={() => void openBrowserPrint()}
+              onClick={airPrint}
             >
               {fallbackReady ? <PrinterIcon size={18} /> : <span className="spinner" />} AirPrint로 인쇄
             </button>
@@ -285,7 +312,7 @@ export default function CheckInScreen() {
           </div>
         ) : (
           returnSeconds !== null &&
-          (printPhase === 'done' || printPhase === 'skipped') && (
+          (printPhase === 'done' || printPhase === 'skipped' || printPhase === 'airprinted') && (
             <div className="progressTrack" aria-hidden="true">
               <div
                 className="progressBar"
@@ -387,7 +414,13 @@ export default function CheckInScreen() {
   )
 }
 
-function printStatusText(phase: PrintPhase, error: string | null, printerName: string | null): string {
+function printStatusText(
+  phase: PrintPhase,
+  error: string | null,
+  printerName: string | null,
+  bridgeDown: boolean,
+  airPrintRetry: boolean
+): string {
   switch (phase) {
     case 'idle':
     case 'rendering':
@@ -400,8 +433,13 @@ function printStatusText(phase: PrintPhase, error: string | null, printerName: s
       return '인쇄가 꺼져 있습니다'
     case 'failed':
       return error ?? '인쇄에 실패했습니다'
-    case 'fallback':
-      return '브릿지에 연결할 수 없어 AirPrint로 인쇄합니다 — 공유 시트에서 [프린트]를 고르세요 (Safari 머리글/바닥글이 있으면 끄세요)'
+    case 'fallback': {
+      if (airPrintRetry) return '[AirPrint로 인쇄]를 한 번 더 눌러 주세요'
+      const why = bridgeDown ? '브릿지에 연결할 수 없어요' : `브릿지로 인쇄하지 못했어요 (${error ?? '오류'})`
+      return `${why} — [AirPrint로 인쇄]를 누르고 공유 창에서 [프린트]를 고르세요`
+    }
+    case 'airprinted':
+      return 'AirPrint로 이름표를 보냈어요'
   }
 }
 

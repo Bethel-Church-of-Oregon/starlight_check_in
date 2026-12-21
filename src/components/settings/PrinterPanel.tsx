@@ -10,6 +10,7 @@ import {
   clearBrowserPrint,
   openBrowserPrint,
   prepareBrowserPrint,
+  PrintError,
   sendToBridge,
   type BridgeStatus,
 } from '@/lib/print-client'
@@ -49,6 +50,24 @@ export default function PrinterPanel({
 
   useEffect(() => setDraft(printer), [printer])
   useEffect(() => setLabelDraft(label), [label])
+  // The AirPrint test PDF, made ahead from the *saved* settings: iOS only
+  // opens the share sheet straight after a tap, so the tap must not have to
+  // wait for the label to be drawn first.
+  const [airPrintReady, setAirPrintReady] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    setAirPrintReady(false)
+    prepareBrowserPrint({ payload: SAMPLE, label, printer })
+      .then(() => {
+        if (!cancelled) setAirPrintReady(true)
+      })
+      .catch(() => {
+        /* the button reports it */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [label, printer])
   useEffect(() => () => clearBrowserPrint(), [])
 
   // Status comes from the bridge on the LAN, using the *saved* address — the
@@ -143,32 +162,39 @@ export default function PrinterPanel({
         text: `${where}테스트 라벨을 인쇄했습니다 (${(job.length / 1024).toFixed(1)} KB).`,
       })
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : '테스트 인쇄 실패' })
+      const text = error instanceof Error ? error.message : '테스트 인쇄 실패'
+      setMessage({
+        kind: 'error',
+        text:
+          error instanceof PrintError && error.airPrintMayHelp
+            ? `${text} — 이럴 때 체크인 화면은 AirPrint로 인쇄합니다. [AirPrint 테스트]로 아이패드에서 바로 인쇄되는지 확인해 보세요.`
+            : text,
+      })
     } finally {
       setTesting(false)
       void loadStatus()
     }
   }
 
-  // The fallback the check-in screen uses when the bridge is down. Builds a
-  // PDF sized to the tape (not Letter) so AirPrint does not reconfigure the
-  // QL's media — try it once before a Sunday needs it.
-  const testAirPrint = async () => {
+  // The fallback the check-in screen uses when the bridge cannot print. The
+  // PDF is sized to the tape (not Letter) so AirPrint does not reconfigure the
+  // QL's media — try it once before a Sunday needs it. Runs straight from the
+  // tap with nothing awaited first, exactly like the check-in screen.
+  const testAirPrint = () => {
     setMessage(null)
     if (dirty) {
       setMessage({ kind: 'warn', text: '먼저 저장한 뒤 테스트 인쇄를 실행해 주세요.' })
       return
     }
-    try {
-      await prepareBrowserPrint({
-        payload: { ...SAMPLE, checkedInAt: new Date().toISOString() },
-        label,
-        printer,
-      })
-      await openBrowserPrint()
-    } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'AirPrint 테스트 실패' })
+    if (!airPrintReady) {
+      setMessage({ kind: 'warn', text: 'AirPrint용 이름표를 준비하고 있습니다. 잠시 후 다시 눌러 주세요.' })
+      return
     }
+    void openBrowserPrint().then((outcome) => {
+      if (outcome === 'blocked') {
+        setMessage({ kind: 'warn', text: '인쇄 창이 열리지 않았습니다. [AirPrint 테스트]를 한 번 더 눌러 주세요.' })
+      }
+    })
   }
 
   const set = <K extends keyof PrinterSettings>(key: K, value: PrinterSettings[K]) =>
@@ -190,8 +216,8 @@ export default function PrinterPanel({
             <button type="button" className="btn" onClick={() => void testPrint()} disabled={testing}>
               {testing ? <span className="spinner" /> : <PrinterIcon size={16} />} 테스트 인쇄
             </button>
-            <button type="button" className="btn" onClick={() => void testAirPrint()}>
-              AirPrint 테스트
+            <button type="button" className="btn" onClick={testAirPrint}>
+              {airPrintReady || dirty ? null : <span className="spinner" />} AirPrint 테스트
             </button>
             <button type="button" className="btn btnPrimary" onClick={() => void save()} disabled={!dirty || saving}>
               {saving ? <span className="spinner" /> : dirty ? '변경사항 저장' : '저장됨'}

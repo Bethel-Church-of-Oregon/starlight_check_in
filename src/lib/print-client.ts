@@ -42,17 +42,19 @@ export interface BridgeStatus {
 }
 
 export class PrintError extends Error {
-  /** True when a person has to fix something at the printer. */
   constructor(
     message: string,
+    /** True when a person has to fix something at the printer. */
     readonly needsAttention: boolean,
+    /** True when the bridge never answered (or has no address). */
+    readonly bridgeDown = false,
     /**
-     * True when the bridge never answered (or has no address), so the job
-     * never reached anything. Only then is printing through the browser's own
-     * dialog worth offering: a printer-side error (paper, cover) would stop
-     * AirPrint just the same.
+     * True when printing straight from the iPad over AirPrint could still get
+     * the label out: the bridge is down, refused this iPad (key, printer id),
+     * or could not reach the printer itself. False for paper/cover errors,
+     * which would stop AirPrint just the same.
      */
-    readonly bridgeDown = false
+    readonly airPrintMayHelp = bridgeDown
   ) {
     super(message)
   }
@@ -119,6 +121,16 @@ export async function sendToBridge(
     throw new PrintError('프린트 브릿지 주소가 설정되지 않았습니다 (세팅 → 프린터)', true, true)
   }
 
+  // A powered-off Pi does not refuse the connection, it just never answers,
+  // and the print request below may legitimately take ~25 s (printer connect
+  // + write). Ask the bridge's open health check first so a dead bridge is
+  // known in a few seconds and the AirPrint button shows up quickly.
+  try {
+    await fetch(`${bridgeBase(printer)}/`, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+  } catch {
+    throw bridgeUnreachable()
+  }
+
   let response: Response
   try {
     response = await fetch(bridgeUrl(printer, '/print', printerId), {
@@ -133,14 +145,7 @@ export async function sendToBridge(
       signal: AbortSignal.timeout(25000),
     })
   } catch {
-    // A fetch that never gets a response is, in practice, one of: the Pi is
-    // off, the iPad is on a different network, or the iPad does not trust the
-    // bridge's certificate. Safari gives the page no way to tell them apart.
-    throw new PrintError(
-      '프린트 브릿지에 연결할 수 없습니다 — 라즈베리파이 전원, 같은 와이파이인지, 인증서를 확인해 주세요',
-      true,
-      true
-    )
+    throw bridgeUnreachable()
   }
 
   if (response.ok) return
@@ -149,7 +154,21 @@ export async function sendToBridge(
   const message = body.error ?? `브릿지 오류 (${response.status})`
   // 409: paper/cover. 401: wrong key. 404: this iPad's printer is not on the
   // bridge any more. All need a person; a 502 (printer unreachable) may not.
-  throw new PrintError(message, [401, 404, 409].includes(response.status))
+  // Only 409 is a problem AirPrint would hit too.
+  throw new PrintError(message, [401, 404, 409].includes(response.status), false, response.status !== 409)
+}
+
+/**
+ * A fetch that never gets a response is, in practice, one of: the Pi is off,
+ * the iPad is on a different network, or the iPad does not trust the bridge's
+ * certificate. Safari gives the page no way to tell them apart.
+ */
+function bridgeUnreachable(): PrintError {
+  return new PrintError(
+    '프린트 브릿지에 연결할 수 없습니다 — 라즈베리파이 전원, 같은 와이파이인지, 인증서를 확인해 주세요',
+    true,
+    true
+  )
 }
 
 /** Ask the bridge how the printer is doing. Never throws. */
@@ -291,42 +310,53 @@ export function browserPrintReady(): boolean {
 }
 
 /**
- * Hand the prepared PDF to the system print UI. Must run from a tap:
- * iPad uses the share sheet (Print); elsewhere opens the PDF and prints it.
+ * What became of openBrowserPrint():
+ * - 'shared': the share sheet finished (Print, or another action, was used)
+ * - 'dismissed': the person closed the share sheet
+ * - 'opened': the PDF opened in a new tab with its print dialog
+ * - 'blocked': the browser refused (no fresh tap) — keep the button showing
  */
-export async function openBrowserPrint(): Promise<void> {
-  if (!preparedPdf) return
+export type BrowserPrintOutcome = 'shared' | 'dismissed' | 'opened' | 'blocked'
+
+/**
+ * Hand the prepared PDF to the system print UI. Must run straight from a tap,
+ * with nothing awaited before it: iOS only opens the share sheet while the
+ * tap is fresh. iPad uses the share sheet (Print); elsewhere opens the PDF.
+ *
+ * Never navigates the app itself away: in the home-screen app there is no
+ * back button, so a kiosk sent to a PDF would be stuck there.
+ */
+export async function openBrowserPrint(): Promise<BrowserPrintOutcome> {
+  if (!preparedPdf) return 'blocked'
   const { url, file } = preparedPdf
 
   // iPad: share sheet → Print. Avoids printing the app chrome + Safari headers.
   if (isIosClient() && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: '이름표' })
-      return
+      return 'shared'
     } catch (err) {
-      // User dismissed the sheet — not an error. Anything else: try opening the PDF.
-      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (err instanceof DOMException && err.name === 'AbortError') return 'dismissed'
+      // NotAllowedError: not from a fresh tap. Opening a window would be
+      // refused for the same reason.
+      return 'blocked'
     }
   }
 
   // Open the PDF itself (not the app page), then print — no URL header/footer.
   const viewer = window.open(url, '_blank')
-  if (viewer) {
-    const tryPrint = () => {
-      try {
-        viewer.focus()
-        viewer.print()
-      } catch {
-        /* viewer may still be loading */
-      }
+  if (!viewer) return 'blocked'
+  const tryPrint = () => {
+    try {
+      viewer.focus()
+      viewer.print()
+    } catch {
+      /* viewer may still be loading */
     }
-    viewer.addEventListener('load', tryPrint)
-    window.setTimeout(tryPrint, 700)
-    return
   }
-
-  // Popup blocked: navigate this tab to the PDF so the user can print from there.
-  window.location.assign(url)
+  viewer.addEventListener('load', tryPrint)
+  window.setTimeout(tryPrint, 700)
+  return 'opened'
 }
 
 /** Take the prepared label out of the page again. */
