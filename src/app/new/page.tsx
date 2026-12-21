@@ -302,7 +302,6 @@ function NewStudentForm() {
                     inputMode="tel"
                     value={form.guardianPhone}
                     onChange={(event) => set('guardianPhone', event.target.value)}
-                    placeholder="360-555-1234"
                     autoComplete="off"
                   />
                 </div>
