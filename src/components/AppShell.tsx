@@ -54,25 +54,27 @@ export default function AppShell({ children }: { children: ReactNode }) {
     }
   }, [pathname, router])
 
-  const openSettings = useCallback(async () => {
+  // The code is asked for every time the gear is pressed: no "still signed
+  // in" shortcut, since the iPad sits in front of children and parents.
+  const openSettings = useCallback(() => {
     if (pathname === '/settings') {
       router.push('/')
       return
     }
-    // Re-check the session: a volunteer who just typed the code should not have
-    // to type it again on the way back in.
-    try {
-      const response = await fetch('/api/admin/auth', { cache: 'no-store' })
-      const data = await response.json()
-      if (data.authenticated) {
-        router.push('/settings')
-        return
-      }
-    } catch {
-      /* fall through to the dialog */
-    }
     setCodeOpen(true)
   }, [pathname, router])
+
+  // Leaving Settings by any route (gear, Start over, 로그아웃) ends the admin
+  // session, so the settings screen can never be reopened without the code.
+  const previousPath = useRef(pathname)
+  useEffect(() => {
+    const left = previousPath.current === '/settings' && pathname !== '/settings'
+    previousPath.current = pathname
+    if (!left) return
+    void fetch('/api/admin/auth', { method: 'DELETE' })
+      .catch(() => {})
+      .then(() => refresh())
+  }, [pathname, refresh])
 
   const dot = printerDotClass(status, printer)
 
