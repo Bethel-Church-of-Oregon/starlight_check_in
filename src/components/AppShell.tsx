@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from './app-context'
 import { bridgeConfigured, fetchBridgeStatus, type BridgeStatus } from '@/lib/print-client'
 import { useDevicePrinter } from '@/lib/device-printer'
-import { GearIcon, PrinterIcon } from './icons'
+import { GearIcon, PrinterIcon, RefreshIcon } from './icons'
 import AdminCodeDialog from './AdminCodeDialog'
 
 /**
@@ -97,6 +97,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </span>
           <span className="printerStatusText">{printerLabel(status, printer)}</span>
         </span>
+        {/* The home-screen app has no browser reload button. The service worker
+            fetches pages from the network first, so this also picks up a new
+            deployment. */}
+        <button
+          type="button"
+          className="iconBtn"
+          onClick={() => window.location.reload()}
+          aria-label="새로고침"
+          title="새로고침"
+        >
+          <RefreshIcon size={19} />
+        </button>
         <button
           type="button"
           className="iconBtn"
