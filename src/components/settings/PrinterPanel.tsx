@@ -394,27 +394,31 @@ export default function PrinterPanel({
       </Panel>
 
       <Panel title="라벨 내용">
-        <div className="labelPreview" style={{ marginBottom: 18 }}>
-          {preview ? <img src={preview} alt="Label preview" /> : <div className="emptyState">미리보기 생성 중…</div>}
-        </div>
+        <div className="labelEditor">
+          <div className="labelPreview">
+            {preview ? <img src={preview} alt="Label preview" /> : <div className="emptyState">미리보기 생성 중…</div>}
+          </div>
 
-        <Toggle label="한글 이름" value={labelDraft.showKorean} onChange={(v) => setLabel('showKorean', v)} />
-        <Toggle label="영어 이름" value={labelDraft.showEnglish} onChange={(v) => setLabel('showEnglish', v)} />
-        <Toggle label="학년" value={labelDraft.showGrade} onChange={(v) => setLabel('showGrade', v)} />
-        <Toggle label="픽업 보안코드" value={labelDraft.showCode} onChange={(v) => setLabel('showCode', v)} />
+          <div>
+            <Toggle label="한글 이름" value={labelDraft.showKorean} onChange={(v) => setLabel('showKorean', v)} />
+            <Toggle label="영어 이름" value={labelDraft.showEnglish} onChange={(v) => setLabel('showEnglish', v)} />
+            <Toggle label="학년" value={labelDraft.showGrade} onChange={(v) => setLabel('showGrade', v)} />
+            <Toggle label="픽업 보안코드" value={labelDraft.showCode} onChange={(v) => setLabel('showCode', v)} />
 
-        <div className="field" style={{ marginTop: 16 }}>
-          <label htmlFor="nameScale">이름 크기 ({labelDraft.nameScale.toFixed(2)}×)</label>
-          <input
-            id="nameScale"
-            type="range"
-            min={0.6}
-            max={1.6}
-            step={0.05}
-            value={labelDraft.nameScale}
-            onChange={(event) => setLabel('nameScale', Number(event.target.value))}
-            style={{ background: 'transparent', padding: 0 }}
-          />
+            <div className="field" style={{ marginTop: 16 }}>
+              <label htmlFor="nameScale">이름 크기 ({labelDraft.nameScale.toFixed(2)}×)</label>
+              <input
+                id="nameScale"
+                type="range"
+                min={0.6}
+                max={1.6}
+                step={0.05}
+                value={labelDraft.nameScale}
+                onChange={(event) => setLabel('nameScale', Number(event.target.value))}
+                style={{ background: 'transparent', padding: 0 }}
+              />
+            </div>
+          </div>
         </div>
       </Panel>
 
