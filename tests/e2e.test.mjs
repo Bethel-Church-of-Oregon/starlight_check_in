@@ -244,6 +244,20 @@ await t('an older page sending the whole English name still registers', async ()
   assert.strictEqual(body.student.english_last_name, null)
 })
 
+await t('the kiosk search does not find a child by the guardian phone', async () => {
+  for (const q of ['3605557788', '360-555-7788', '555-7788']) {
+    const { status, body } = await api('/api/students/search?q=' + encodeURIComponent(q))
+    assert.strictEqual(status, 200)
+    assert.ok(!body.students.some((s) => s.id === studentId), q)
+  }
+})
+
+await t('the kiosk search response carries no phone numbers', async () => {
+  const { body } = await api('/api/students/search?q=' + encodeURIComponent(`한서준${RUN}`))
+  assert.ok(body.students.length >= 1)
+  for (const s of body.students) assert.strictEqual(s.guardian_phone, undefined)
+})
+
 await t('the new student is immediately searchable', async () => {
   const { body } = await api('/api/students/search?q=' + encodeURIComponent(`한서준${RUN}`))
   assert.ok(body.students.some((s) => s.id === studentId))

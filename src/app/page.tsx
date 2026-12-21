@@ -13,7 +13,6 @@ interface SearchResult {
   grade: string
   code: string | null
   guardian_name: string | null
-  guardian_phone: string | null
   allergies: string | null
   medical_notes: string | null
   today_checked_in_at: string | null
@@ -122,8 +121,8 @@ export default function SearchScreen() {
             autoCapitalize="off"
             spellCheck={false}
             enterKeyHint="search"
-            placeholder="이름, 전화번호로 검색하거나 새로 등록"
-            aria-label="Search or add new by name or phone number"
+            placeholder="이름으로 검색하거나 새로 등록"
+            aria-label="Search or add new by name"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
@@ -200,7 +199,6 @@ export default function SearchScreen() {
                       </span>
                     )}
                     {student.allergies && <span className="chip chipWarn">알러지</span>}
-                    {student.guardian_phone && <span>{student.guardian_phone}</span>}
                   </span>
                 </span>
               </button>

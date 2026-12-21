@@ -71,9 +71,16 @@ await t('students insert accepts a Korean-only child', async () => {
 // --- /api/students/search -------------------------------------------------
 const searchSql = `
   select s.id, s.korean_name, s.english_name, s.grade, s.gender, s.code,
-         s.guardian_name, s.guardian_phone, s.allergies, s.medical_notes,
+         s.guardian_name, s.allergies, s.medical_notes,
          t.checked_in_at as today_checked_in_at
   from students s
+  cross join lateral (
+    select lower(
+      coalesce(s.korean_name, '') || ' ' ||
+      coalesce(s.english_name, '') || ' ' ||
+      coalesce(s.guardian_name, '')
+    ) as names
+  ) n
   left join lateral (
     select checked_in_at
     from check_ins c
@@ -82,9 +89,9 @@ const searchSql = `
     limit 1
   ) t on true
   where s.active
-    and s.search_text like $1
+    and n.names like $1
   order by
-    case when s.search_text like $2 then 0 else 1 end,
+    case when n.names like $2 then 0 else 1 end,
     coalesce(nullif(btrim(s.korean_name), ''), nullif(btrim(s.english_name), '')),
     s.english_name
   limit 25`
@@ -99,10 +106,11 @@ await t('search matches an English substring, case-insensitively', async () => {
   assert.ok(rows.some((r) => r.english_name?.includes('Ashley')))
 })
 
-await t('search matches a phone number typed without punctuation', async () => {
+await t('the kiosk search does not find anyone by phone number', async () => {
   const { rows } = await q(searchSql, ['%3605550142%', '3605550142%', TODAY])
-  assert.strictEqual(rows.length, 1)
-  assert.ok(rows[0].english_name.includes('Ashley'))
+  assert.strictEqual(rows.length, 0, 'digits-only phone')
+  const dashed = await q(searchSql, ['%360-555-0142%', '360-555-0142%', TODAY])
+  assert.strictEqual(dashed.rows.length, 0, 'phone as written')
 })
 
 await t('search ranks prefix matches ahead of substring matches', async () => {
