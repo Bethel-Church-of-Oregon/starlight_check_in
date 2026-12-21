@@ -3,7 +3,6 @@ import type { AppSettings, GeneralSettings, LabelSettings, PrinterSettings } fro
 
 export const DEFAULT_GENERAL: GeneralSettings = {
   churchName: 'Bethel Starlight Check-in System',
-  locationName: 'Elementary',
   timezone: 'America/Los_Angeles',
   autoReturnSeconds: 5,
 }

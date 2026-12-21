@@ -68,7 +68,6 @@ export async function PATCH(request: NextRequest) {
     await saveSetting('general', {
       ...current.general,
       churchName: str(incoming.churchName, current.general.churchName),
-      locationName: str(incoming.locationName, current.general.locationName),
       timezone: str(incoming.timezone, current.general.timezone),
       autoReturnSeconds: num(incoming.autoReturnSeconds, current.general.autoReturnSeconds, 2, 30),
     })

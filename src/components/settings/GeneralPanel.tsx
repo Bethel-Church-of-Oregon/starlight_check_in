@@ -113,15 +113,6 @@ export default function GeneralPanel({
             <span className="fieldHint">왼쪽 위에 표시됩니다</span>
           </div>
           <div className="field">
-            <label htmlFor="locationName">장소 이름</label>
-            <input
-              id="locationName"
-              value={draft.locationName}
-              onChange={(event) => setDraft({ ...draft, locationName: event.target.value })}
-            />
-            <span className="fieldHint">오른쪽 아래에 표시됩니다</span>
-          </div>
-          <div className="field">
             <label htmlFor="timezone">시간대</label>
             <select
               id="timezone"

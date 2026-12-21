@@ -138,9 +138,19 @@ button {
   height: calc(var(--footer-h) + env(safe-area-inset-bottom));
 }
 
-.footerLocation {
+.printerStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.printerStatusText {
   font-size: 14px;
   color: var(--chrome-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .iconBtn {

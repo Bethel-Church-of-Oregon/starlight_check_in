@@ -34,7 +34,6 @@ export interface CheckIn {
 
 export interface GeneralSettings {
   churchName: string
-  locationName: string
   timezone: string
   autoReturnSeconds: number
 }

@@ -90,11 +90,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <main className="appMain">{children}</main>
 
       <footer className="appFooter">
-        <span className="printerWrap" title={printerTitle(status, printer)}>
-          <PrinterIcon size={20} />
-          <span className={`printerDot ${dot}`} />
+        <span className="printerStatus" title={printerTitle(status, printer)} role="status">
+          <span className="printerWrap">
+            <PrinterIcon size={20} />
+            <span className={`printerDot ${dot}`} />
+          </span>
+          <span className="printerStatusText">{printerLabel(status, printer)}</span>
         </span>
-        <span className="footerLocation">{general.locationName}</span>
         <button
           type="button"
           className="iconBtn"
@@ -130,6 +132,23 @@ function printerDotClass(
   if (!status.bridgeReachable || !status.printerReachable) return 'dotOffline'
   if (!status.ok) return 'dotBusy'
   return 'dotOnline'
+}
+
+/** The short words next to the printer icon. The hover title has the detail. */
+function printerLabel(
+  status: BridgeStatus | null,
+  printer: { enabled: boolean; bridgeUrl?: string }
+): string {
+  if (!printer.enabled) return '인쇄 꺼짐'
+  if (!bridgeConfigured({ bridgeUrl: printer.bridgeUrl ?? '' })) return '브릿지 미설정'
+  if (!status) return '연결 확인 중…'
+  if (!status.bridgeReachable) return '브릿지 연결 끊김'
+  if (!status.printerReachable) return '프린터 연결 안 됨'
+  if (!status.ok) {
+    // "용지가 없습니다 (No media)" → "용지가 없습니다"
+    return status.messages[0]?.replace(/\s*\([^)]*\)\s*$/, '') || '프린터 확인 필요'
+  }
+  return status.printer && status.printers.length > 1 ? `연결됨 · ${status.printer.name}` : '브릿지 연결됨'
 }
 
 function printerTitle(

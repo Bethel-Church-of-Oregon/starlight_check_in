@@ -50,7 +50,6 @@ function hashCode(code) {
 const DEFAULT_SETTINGS = {
   general: {
     churchName: 'Bethel Starlight Check-in System',
-    locationName: 'Elementary',
     timezone: 'America/Los_Angeles',
     autoReturnSeconds: 5,
   },
