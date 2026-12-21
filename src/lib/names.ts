@@ -32,3 +32,13 @@ export function splitEnglishName(name: string): [string, string | null] {
   if (lastStart < 1) return [words.join(' '), null]
   return [words.slice(0, lastStart).join(' '), words.slice(lastStart).join(' ')]
 }
+
+/**
+ * The Korean name as the label prints it: at most its first two words.
+ * "제이든 양 데이비스" → "제이든 양", so a long transliterated name stays big
+ * on the label; "마쥬크 해나" and "김민준" are printed as they are. Screens
+ * always show the whole name.
+ */
+export function labelKoreanName(name: string): string {
+  return name.trim().split(/\s+/).slice(0, 2).join(' ')
+}

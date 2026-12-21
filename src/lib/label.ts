@@ -10,7 +10,7 @@
  * Everything here is browser-only — call it from a client component.
  */
 
-import { splitEnglishName } from './names'
+import { labelKoreanName, splitEnglishName } from './names'
 import { encodeCompressedLines, mediaSpec } from './raster'
 import type { LabelPayload, LabelSettings } from './types'
 
@@ -143,7 +143,7 @@ export function drawLabel(
   let first: string | null
   let second: string | null
   if (korean) {
-    first = korean
+    first = labelKoreanName(korean)
     second = english
   } else if (english) {
     // As on the Planning Center label: first name big, last name below.

@@ -258,6 +258,30 @@ t('Korean name on the big first line, English name on the second', () => {
   assert.match(first.font, /^700 /)
 })
 
+t('a Korean name of three or more words prints only its first two', () => {
+  const texts = (koreanName) => drawn({ ...PAYLOAD, koreanName }).map((t) => t.text)
+  const out = texts('제이든 양 데이비스')
+  assert.ok(out.includes('제이든 양'), 'first two words')
+  assert.ok(!out.some((t) => t.includes('데이비스')), 'the third word is dropped')
+  assert.ok(texts('마쥬크 해나').includes('마쥬크 해나'), 'two words: as they are')
+  assert.ok(texts('김민준').includes('김민준'), 'one word: as it is')
+  assert.ok(texts('  제이든   양  데이비스 ').includes('제이든 양'), 'extra spaces do not count as words')
+})
+
+t('English names are never cut, only the Korean one', () => {
+  const both = drawn({ ...PAYLOAD, koreanName: '제이든 양 데이비스', englishName: 'Jayden Yang Davis' }).map((t) => t.text)
+  assert.ok(both.includes('Jayden Yang Davis'), 'the English line under a Korean name stays whole')
+  const englishOnly = drawn({
+    ...PAYLOAD,
+    koreanName: null,
+    englishName: 'Mary Anne Grace Smith Lee',
+    englishFirstName: 'Mary Anne Grace',
+    englishLastName: 'Smith Lee',
+  }).map((t) => t.text)
+  assert.ok(englishOnly.includes('Mary Anne Grace'), 'a three-word English first name stays whole')
+  assert.ok(englishOnly.includes('Smith Lee'), 'and so does the last name')
+})
+
 t('a long name shrinks the first line from the top, not towards the line below', () => {
   const long = '가'.repeat(40) // wider than the first line at any size in the stub
   const out = drawn({ ...PAYLOAD, koreanName: long })
