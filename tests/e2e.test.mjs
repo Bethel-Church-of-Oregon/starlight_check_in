@@ -334,6 +334,9 @@ await t('a wrong admin code is refused', async () => {
 await t('admin-only endpoints are closed before signing in', async () => {
   assert.strictEqual((await api('/api/students')).status, 401)
   assert.strictEqual((await api('/api/stats')).status, 401)
+  assert.strictEqual((await api('/api/students/promote')).status, 401)
+  assert.strictEqual((await api('/api/students/promote', { method: 'POST', body: '{}' })).status, 401)
+  assert.strictEqual((await api('/api/students/promote', { method: 'DELETE' })).status, 401)
   assert.strictEqual(
     (await api('/api/settings', { method: 'PATCH', body: '{}' })).status,
     401
@@ -540,6 +543,61 @@ await t('a student can be edited and soft-deleted', async () => {
 
   const today = await api('/api/checkins/today')
   assert.strictEqual(today.body.total, 1, 'attendance history survives the soft delete')
+})
+
+await t('moving up a grade: preview, run, refuse a second run, undo', async () => {
+  const preview = await api('/api/students/promote')
+  assert.strictEqual(preview.status, 200)
+  const { grades } = preview.body
+  assert.ok(grades.length >= 3, 'needs a grade list')
+  const [first, second] = grades
+  const top = grades[grades.length - 1]
+
+  const make = async (name, grade) => {
+    const { body } = await api('/api/students', {
+      method: 'POST',
+      body: JSON.stringify({ englishFirstName: name, englishLastName: `Promo ${RUN}`, grade }),
+    })
+    return body.student.id
+  }
+  const young = await make('Young', first)
+  const senior = await make('Senior', top)
+  const edited = await make('Edited', second)
+  const odd = await make('Odd', `Teacher ${RUN}`)
+  const grade = async (id) => (await api(`/api/students/${id}`)).body.student
+
+  // again: true so a leftover run from an earlier e2e pass does not get in the way.
+  const run = await api('/api/students/promote', {
+    method: 'POST',
+    body: JSON.stringify({ graduate: true, again: true }),
+  })
+  assert.strictEqual(run.status, 200)
+  assert.ok(run.body.moved >= 2 && run.body.graduated >= 1)
+  assert.strictEqual((await grade(young)).grade, second)
+  assert.strictEqual((await grade(edited)).grade, grades[2])
+  const graduated = await grade(senior)
+  assert.strictEqual(graduated.grade, top, 'a graduate keeps the last grade')
+  assert.strictEqual(graduated.active, false, 'and is made inactive, not deleted')
+  assert.strictEqual((await grade(odd)).grade, `Teacher ${RUN}`, 'a grade off the list is left alone')
+
+  const twice = await api('/api/students/promote', { method: 'POST', body: JSON.stringify({ graduate: true }) })
+  assert.strictEqual(twice.status, 409, 'a second run in the same year needs confirming')
+  assert.ok((await api('/api/students/promote')).body.last.recent)
+
+  // Fixed by hand after the run: undo must not overwrite it.
+  await api(`/api/students/${edited}`, { method: 'PATCH', body: JSON.stringify({ grade: top }) })
+
+  const undo = await api('/api/students/promote', { method: 'DELETE' })
+  assert.strictEqual(undo.status, 200)
+  assert.ok(undo.body.skipped >= 1, 'the hand-edited student is skipped')
+  assert.strictEqual((await grade(young)).grade, first)
+  const back = await grade(senior)
+  assert.strictEqual(back.grade, top)
+  assert.strictEqual(back.active, true, 'the graduate is active again')
+  assert.strictEqual((await grade(edited)).grade, top, 'the hand edit survives')
+
+  assert.strictEqual((await api('/api/students/promote', { method: 'DELETE' })).status, 404, 'undo only once')
+  assert.strictEqual((await api('/api/students/promote')).body.last, null)
 })
 
 await t('signing out closes the admin endpoints again', async () => {

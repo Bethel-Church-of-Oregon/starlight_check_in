@@ -6,6 +6,7 @@ import { SearchIcon, XIcon } from '@/components/icons'
 import { useApp } from '@/components/app-context'
 import type { Student } from '@/lib/types'
 import { splitEnglishName } from '@/lib/names'
+import PromoteDialog from './PromoteDialog'
 import { Notice, Panel } from './shared'
 
 /** Roster management: look up a student, fix a typo, retire a leaver. */
@@ -18,6 +19,8 @@ export default function RosterPanel() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Student | null>(null)
+  const [promoting, setPromoting] = useState(false)
+  const [done, setDone] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -58,17 +61,23 @@ export default function RosterPanel() {
       <Panel
         title={`학생 명단 (${students.length})`}
         actions={
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 400 }}>
-            <input
-              type="checkbox"
-              checked={includeInactive}
-              onChange={(event) => setIncludeInactive(event.target.checked)}
-            />
-            비활성 포함
-          </label>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 400 }}>
+              <input
+                type="checkbox"
+                checked={includeInactive}
+                onChange={(event) => setIncludeInactive(event.target.checked)}
+              />
+              비활성 포함
+            </label>
+            <button type="button" className="btn" onClick={() => setPromoting(true)}>
+              학년 승급
+            </button>
+          </span>
         }
       >
         {error && <Notice kind="error">{error}</Notice>}
+        {done && <Notice kind="ok">{done}</Notice>}
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
           <div className="field" style={{ flex: '1 1 220px' }}>
@@ -160,6 +169,17 @@ export default function RosterPanel() {
           </table>
         </div>
       </Panel>
+
+      {promoting && (
+        <PromoteDialog
+          onClose={() => setPromoting(false)}
+          onDone={(message) => {
+            setPromoting(false)
+            setDone(message)
+            void load()
+          }}
+        />
+      )}
 
       {editing && (
         <EditStudentDialog
