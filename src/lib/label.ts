@@ -53,8 +53,7 @@ const LAYOUT = {
   /** English name under a Korean one; without one, the English last name. */
   second: { left: 47, baseline: 125, size: 40, weight: 700 },
   grade: { left: 50, baseline: 200, size: 39, weight: 400 },
-  /** The code's ink is centred on `inkCentre`, a little above the box's middle. */
-  code: { left: 390, top: 25, width: 161, height: 62, size: 54, weight: 400, padding: 2, inkCentre: 53 },
+  code: { left: 390, top: 25, width: 161, height: 62, size: 54, weight: 400, padding: 2 },
   /** Space kept between the first line and the code box. */
   codeGap: 12,
   rule: { left: 32, right: 545, top: 150, height: 3 },
@@ -155,12 +154,12 @@ export function drawLabel(
 
     const size = fitFontSize(ctx, code, bw - 2 * spec.padding * s, spec.size * s, spec.weight, stack)
     ctx.font = `${spec.weight} ${size}px ${stack}`
-    const m = ctx.measureText(code)
-    const ascent = m.actualBoundingBoxAscent ?? size * 0.72
-    const descent = m.actualBoundingBoxDescent ?? 0
+    // Centre the capitals in the box. Measured on "H", not on the code, so a
+    // code with a Q (its tail dips below the line) sits at the same height.
+    const capHeight = ctx.measureText('H').actualBoundingBoxAscent ?? size * 0.72
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'center'
-    ctx.fillText(code, x + bw / 2, spec.inkCentre * s + (ascent - descent) / 2)
+    ctx.fillText(code, x + bw / 2, y + bh / 2 + capHeight / 2)
     ctx.textAlign = 'left'
     ctx.fillStyle = '#000000'
 
