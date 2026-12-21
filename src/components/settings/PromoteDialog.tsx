@@ -13,15 +13,17 @@ interface LastRun {
 }
 
 interface Preview {
-  grades: string[]
-  counts: { grade: string; count: number }[]
+  /** Worked out by the server from the grade names (src/lib/grades.ts). */
+  steps: { from: string; to: string | null; count: number }[]
+  /** Grades it cannot place, left as they are. */
+  untouched: { grade: string; count: number }[]
   last: LastRun | null
 }
 
 /**
- * 학년 승급 — once a year every active student moves up one grade on the
- * grade list; the last grade graduates (made inactive, history kept). Shows
- * exactly what will happen first, and can undo the last run.
+ * 학년 승급 — once a year every active student moves up one grade; the top
+ * grade graduates (made inactive, history kept). Shows exactly what the
+ * server will do first, and can undo the last run.
  */
 export default function PromoteDialog({
   onClose,
@@ -53,19 +55,15 @@ export default function PromoteDialog({
 
   const plan = useMemo(() => {
     if (!preview) return null
-    const count = new Map(preview.counts.map((c) => [c.grade, c.count]))
-    const { grades } = preview
-    const steps = grades.map((grade, i) => ({
-      from: grade,
-      to: i < grades.length - 1 ? grades[i + 1] : null,
-      count: count.get(grade) ?? 0,
-    }))
-    const top = steps[steps.length - 1]
-    const other = preview.counts
-      .filter((c) => !grades.includes(c.grade))
-      .reduce((n, c) => n + c.count, 0)
+    const { steps } = preview
+    const top = steps.filter((s) => s.to === null)
     const moving = steps.filter((s) => s.to).reduce((n, s) => n + s.count, 0)
-    return { steps, top, other, moving, total: moving + (graduate ? top?.count ?? 0 : 0) }
+    const graduating = top.reduce((n, s) => n + s.count, 0)
+    return {
+      steps,
+      topNames: top.map((s) => s.from).join(', '),
+      total: moving + (graduate ? graduating : 0),
+    }
   }, [preview, graduate])
 
   const recent = preview?.last?.recent ?? false
@@ -157,18 +155,24 @@ export default function PromoteDialog({
                       <td style={{ textAlign: 'right' }}>{step.count}명</td>
                     </tr>
                   ))}
-                  {plan.other > 0 && (
+                  {preview.untouched.map((u) => (
+                    <tr key={u.grade} style={{ color: 'var(--text-muted)' }}>
+                      <td>{u.grade}</td>
+                      <td>→ 그대로 (알 수 없는 학년)</td>
+                      <td style={{ textAlign: 'right' }}>{u.count}명</td>
+                    </tr>
+                  ))}
+                  {plan.steps.length === 0 && preview.untouched.length === 0 && (
                     <tr>
-                      <td colSpan={2} style={{ color: 'var(--text-muted)' }}>
-                        학년 목록에 없는 학년 (그대로)
+                      <td colSpan={3} style={{ color: 'var(--text-muted)' }}>
+                        활성 학생이 없습니다.
                       </td>
-                      <td style={{ textAlign: 'right' }}>{plan.other}명</td>
                     </tr>
                   )}
                 </tbody>
               </table>
 
-              {plan.top && (
+              {plan.topNames && (
                 <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 15, marginBottom: 14 }}>
                   <input
                     type="checkbox"
@@ -177,9 +181,9 @@ export default function PromoteDialog({
                     style={{ marginTop: 3 }}
                   />
                   <span>
-                    {plan.top.from} 학생은 졸업 처리 (비활성)
+                    {plan.topNames} 학생은 졸업 처리 (비활성)
                     <span className="fieldHint" style={{ display: 'block' }}>
-                      명단과 검색에서 빠지지만 지워지지는 않습니다. 출석 기록도 그대로 남습니다.
+                      학년이 ‘졸업’으로 바뀌고 체크인 검색에서 빠집니다. 지워지지는 않고, 출석 기록도 그대로 남습니다.
                     </span>
                   </span>
                 </label>

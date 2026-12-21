@@ -29,7 +29,7 @@ export const DEFAULT_LABEL: LabelSettings = {
   nameScale: 1,
 }
 
-export const DEFAULT_GRADES = ['K', '1st', '2nd', '3rd', '4th', '5th', '6th']
+export const DEFAULT_GRADES = ['K', '1st', '2nd', '3rd', '4th', '5th']
 
 export async function loadSettings(): Promise<AppSettings> {
   const sql = getSql()

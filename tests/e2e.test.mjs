@@ -548,7 +548,8 @@ await t('a student can be edited and soft-deleted', async () => {
 await t('moving up a grade: preview, run, refuse a second run, undo', async () => {
   const preview = await api('/api/students/promote')
   assert.strictEqual(preview.status, 200)
-  const { grades } = preview.body
+  assert.ok(Array.isArray(preview.body.steps) && Array.isArray(preview.body.untouched))
+  const { grades } = (await api('/api/settings')).body
   assert.ok(grades.length >= 3, 'needs a grade list')
   const [first, second] = grades
   const top = grades[grades.length - 1]
@@ -576,7 +577,7 @@ await t('moving up a grade: preview, run, refuse a second run, undo', async () =
   assert.strictEqual((await grade(young)).grade, second)
   assert.strictEqual((await grade(edited)).grade, grades[2])
   const graduated = await grade(senior)
-  assert.strictEqual(graduated.grade, top, 'a graduate keeps the last grade')
+  assert.strictEqual(graduated.grade, '졸업', 'a graduate reads 졸업')
   assert.strictEqual(graduated.active, false, 'and is made inactive, not deleted')
   assert.strictEqual((await grade(odd)).grade, `Teacher ${RUN}`, 'a grade off the list is left alone')
 
@@ -598,6 +599,60 @@ await t('moving up a grade: preview, run, refuse a second run, undo', async () =
 
   assert.strictEqual((await api('/api/students/promote', { method: 'DELETE' })).status, 404, 'undo only once')
   assert.strictEqual((await api('/api/students/promote')).body.last, null)
+})
+
+await t('moving up a grade follows the grade names, not the order of the grade list', async () => {
+  const saved = (await api('/api/settings')).body.grades
+  // The church's real list, Kindergarten last.
+  const list = ['1st', '2nd', '3rd', '4th', '5th', '6th', 'Kindergarten']
+  assert.strictEqual(
+    (await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ grades: list }) })).status,
+    200
+  )
+  try {
+    const make = async (name, grade) =>
+      (
+        await api('/api/students', {
+          method: 'POST',
+          body: JSON.stringify({ englishFirstName: name, englishLastName: `Order ${RUN}`, grade }),
+        })
+      ).body.student.id
+    const kinder = await make('Kinder', 'Kindergarten')
+    const oldK = await make('OldK', 'K')
+    const fifth = await make('Fifth', '5th')
+    const sixth = await make('Sixth', '6th')
+
+    const preview = (await api('/api/students/promote')).body
+    const to = Object.fromEntries(preview.steps.map((s) => [s.from, s.to]))
+    assert.strictEqual(to.Kindergarten, '1st')
+    assert.strictEqual(to.K, '1st')
+    assert.strictEqual(to['5th'], null, 'elementary ends with 5th: never 6th, though 6th is on the list')
+    assert.strictEqual(to['6th'], null, '6th graduates, never becomes Kindergarten')
+
+    const run = await api('/api/students/promote', {
+      method: 'POST',
+      body: JSON.stringify({ graduate: true, again: true }),
+    })
+    assert.strictEqual(run.status, 200)
+    const get = async (id) => (await api(`/api/students/${id}`)).body.student
+    assert.strictEqual((await get(kinder)).grade, '1st')
+    assert.strictEqual((await get(oldK)).grade, '1st')
+    for (const id of [fifth, sixth]) {
+      const graduate = await get(id)
+      assert.strictEqual(graduate.grade, '졸업')
+      assert.strictEqual(graduate.active, false)
+    }
+
+    assert.strictEqual((await api('/api/students/promote', { method: 'DELETE' })).status, 200)
+    assert.strictEqual((await get(kinder)).grade, 'Kindergarten')
+    assert.strictEqual((await get(oldK)).grade, 'K')
+    const back = await get(sixth)
+    assert.strictEqual(back.grade, '6th', 'undo puts the old grade back')
+    assert.strictEqual(back.active, true)
+    assert.strictEqual((await get(fifth)).grade, '5th')
+  } finally {
+    await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ grades: saved }) })
+  }
 })
 
 await t('signing out closes the admin endpoints again', async () => {

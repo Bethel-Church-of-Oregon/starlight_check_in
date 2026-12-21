@@ -73,7 +73,7 @@ const DEFAULT_SETTINGS = {
     showCode: true,
     nameScale: 1,
   },
-  grades: ['K', '1st', '2nd', '3rd', '4th', '5th', '6th'],
+  grades: ['K', '1st', '2nd', '3rd', '4th', '5th'],
 }
 
 const DEMO_STUDENTS = [

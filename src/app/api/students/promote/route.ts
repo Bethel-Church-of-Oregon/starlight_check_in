@@ -1,14 +1,17 @@
 import { NextRequest } from 'next/server'
 import { getSql } from '@/lib/db'
 import { hasAdminSession } from '@/lib/admin'
+import { GRADUATED, promotionPlan } from '@/lib/grades'
 import { loadSettings } from '@/lib/settings'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * Moving up a grade, once a year: every active student whose grade is on the
- * grade list (Settings → 일반) goes to the next one. The last grade can
- * "graduate" — made inactive, not deleted, so attendance history stays.
+ * 학년 승급, once a year: every active student moves to the next grade on the
+ * grade list (Settings → 일반). Which grade is next is read from the grade
+ * names (src/lib/grades.ts), not from the list's order. 5th graders (and
+ * anyone above) graduate: grade "졸업", made inactive, not deleted, so
+ * attendance history stays.
  * Check-ins keep the grade they were made with, so old reports do not change.
  *
  * Each run is remembered in app_settings 'last_promotion' so it can be undone,
@@ -52,23 +55,34 @@ function summary(last: LastPromotion | null) {
   }
 }
 
-/** Preview: how many active students are in each grade, and the last run. */
-export async function GET() {
-  const denied = await guard()
-  if (denied) return denied
-
-  const sql = getSql()
-  const [{ grades }, counts, last] = await Promise.all([
+/** The plan for the students as they are now, with head counts. */
+async function currentPlan() {
+  const [{ grades }, counts] = await Promise.all([
     loadSettings(),
-    sql`
+    getSql()`
       select grade, count(*)::int as count
       from students
       where active
       group by grade
     `.then((rows) => rows as { grade: string; count: number }[]),
-    lastPromotion(),
   ])
-  return Response.json({ grades, counts, last: summary(last) })
+  const count = new Map(counts.map((c) => [c.grade, c.count]))
+  const steps = promotionPlan(grades, [...count.keys()]).map((step) => ({
+    ...step,
+    count: count.get(step.from) ?? 0,
+  }))
+  const planned = new Set(steps.map((s) => s.from))
+  const untouched = counts.filter((c) => !planned.has(c.grade))
+  return { steps, untouched }
+}
+
+/** Preview: where each grade goes and how many children, and the last run. */
+export async function GET() {
+  const denied = await guard()
+  if (denied) return denied
+
+  const [plan, last] = await Promise.all([currentPlan(), lastPromotion()])
+  return Response.json({ ...plan, last: summary(last) })
 }
 
 /** Run it. Body: { graduate: boolean, again?: boolean }. */
@@ -88,31 +102,29 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // The grade list comes from the saved settings, never from the request.
-  const { grades } = await loadSettings()
-  if (grades.length < 2) {
-    return Response.json({ error: '학년 목록이 두 개 이상 있어야 합니다 (세팅 → 일반).' }, { status: 400 })
+  // Worked out here from the saved grade list, never taken from the request.
+  const steps = (await currentPlan()).steps.filter((s) => s.to !== null || graduate)
+  if (steps.length === 0) {
+    return Response.json({ error: '승급할 학생이 없습니다. 세팅 → 일반의 학년 목록을 확인해 주세요.' }, { status: 400 })
   }
+  const froms = steps.map((s) => s.from)
+  // '' stands for "graduates": the steps' own grades are never empty.
+  const tos = steps.map((s) => s.to ?? '')
 
   // One statement, so it happens all at once or not at all: a dropped
   // connection halfway can never leave half the roster moved up.
   const rows = (await getSql()`
-    with list as (
-      select ${grades}::text[] as g
-    ),
-    picked as (
-      select s.id, s.grade, array_position(list.g, s.grade) as pos, cardinality(list.g) as last_pos
-      from students s, list
-      where s.active and array_position(list.g, s.grade) is not null
+    with plan as (
+      select * from unnest(${froms}::text[], ${tos}::text[]) as p(from_grade, to_grade)
     ),
     moved as (
       update students s set
-        grade = case when p.pos < p.last_pos then list.g[p.pos + 1] else s.grade end,
-        active = case when p.pos = p.last_pos then false else s.active end,
+        grade = case when p.to_grade = '' then ${GRADUATED} else p.to_grade end,
+        active = p.to_grade <> '',
         updated_at = now()
-      from picked p, list
-      where s.id = p.id and (p.pos < p.last_pos or ${graduate}::boolean)
-      returning s.id, p.grade as from_grade, s.grade as to_grade, not s.active as graduated
+      from plan p
+      where s.active and s.grade = p.from_grade
+      returning s.id, p.from_grade, s.grade as to_grade, not s.active as graduated
     ),
     remembered as (
       insert into app_settings (key, value, updated_at)
