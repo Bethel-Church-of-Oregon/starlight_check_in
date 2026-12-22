@@ -211,16 +211,26 @@ function absentList(body, title, people, showWeeks, colour) {
     para(body, '없음', { color: GREY })
     return
   }
-  const header = showWeeks ? ['학년', '이름', '연속 결석'] : ['학년', '이름']
-  const rows = people.map((p) => {
-    const row = [p.grade || ' ', personName(p) || ' ']
-    if (showWeeks) row.push(p.weeks + '주')
-    return row
-  })
+  const cells = (p) => [p.grade || ' ', personName(p) || ' ']
+  let header
+  let rows
+  if (showWeeks) {
+    header = ['학년', '이름', '연속 결석']
+    rows = people.map((p) => cells(p).concat(p.weeks + '주'))
+  } else {
+    // Two people to a row to save paper, filled left then right.
+    header = ['학년', '이름', '학년', '이름']
+    rows = []
+    for (let i = 0; i < people.length; i += 2) {
+      const right = people[i + 1]
+      rows.push(cells(people[i]).concat(right ? cells(right) : [' ', ' ']))
+    }
+  }
   const t = body.appendTable([header].concat(rows))
   t.setBorderColor(LINE)
   t.setColumnWidth(0, 90)
   if (showWeeks) t.setColumnWidth(2, 80)
+  else t.setColumnWidth(2, 90)
   for (let r = 0; r < t.getNumRows(); r++) {
     const row = t.getRow(r)
     for (let c = 0; c < row.getNumCells(); c++) {
