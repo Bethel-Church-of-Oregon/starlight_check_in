@@ -13,9 +13,6 @@
  *   1. Project Settings → Script Properties:
  *        REPORT_URL  https://<the app's address>/api/reports/weekly
  *        REPORT_KEY  the key printed by `node scripts/report-key.mjs`
- *        TEMPLATE_DOC_ID  (optional) a Google Doc with page numbers in its
- *                         footer; each report is made on a copy of it.
- *                         Apps Script cannot insert page numbers itself.
  *   2. Run `setup` (authorise when asked). It creates the weekly trigger.
  *   3. Optional: run `runNow` to make today's report straight away.
  *
@@ -42,11 +39,9 @@ function setup() {
     .nearMinute(30)
     .inTimezone(TIMEZONE)
     .create()
-  // Touch the folder (and template) so the permission prompt covers them,
-  // and fail early if this account cannot reach them.
+  // Touch the folder so the permission prompt covers it, and fail early if
+  // this account cannot reach it.
   Logger.log('Report folder: ' + DriveApp.getFolderById(FOLDER_ID).getName())
-  const template = props.getProperty('TEMPLATE_DOC_ID')
-  if (template) Logger.log('Template: ' + DriveApp.getFileById(template).getName())
   Logger.log('매주 일요일 오후 1:30 (' + TIMEZONE + ')에 실행됩니다.')
 }
 
@@ -85,7 +80,7 @@ function makeReport(date) {
   }
   const data = JSON.parse(response.getContentText())
 
-  const doc = newDoc(data.fileName)
+  const doc = DocumentApp.create(data.fileName)
   build(doc.getBody(), data)
   doc.saveAndClose()
 
@@ -99,20 +94,6 @@ function makeReport(date) {
   folder.createFile(pdf)
   docFile.setTrashed(true)
   Logger.log('Saved ' + name)
-}
-
-/**
- * A fresh Doc for the report: a copy of TEMPLATE_DOC_ID when set (its footer
- * carries the page numbers, which Apps Script cannot insert), else a blank
- * Doc without page numbers.
- */
-function newDoc(name) {
-  const templateId = PropertiesService.getScriptProperties().getProperty('TEMPLATE_DOC_ID')
-  if (!templateId) return DocumentApp.create(name)
-  const copy = DriveApp.getFileById(templateId).makeCopy(name)
-  const doc = DocumentApp.openById(copy.getId())
-  doc.getBody().clear()
-  return doc
 }
 
 // --- layout -------------------------------------------------------------------
