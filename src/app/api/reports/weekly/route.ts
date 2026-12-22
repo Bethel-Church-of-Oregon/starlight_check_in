@@ -54,13 +54,15 @@ export async function GET(request: NextRequest) {
       join students s on s.id = c.student_id
       where c.session_date = ${date}::date
     `.then((rows) => rows as { id: string; korean_name: string | null; english_name: string | null; grade: string; local_time: string }[]),
-    // The last year of Sundays anyone checked in on, with who came.
+    // The last year of Sundays anyone checked in on, with who came. The
+    // report's own day always counts, even when it is not a Sunday, so a
+    // child who did not check in today is listed as absent.
     sql`
       select session_date::text as sunday, array_agg(student_id::text) as ids
       from check_ins
       where session_date <= ${date}::date
         and session_date > ${date}::date - 371
-        and extract(dow from session_date) = 0
+        and (extract(dow from session_date) = 0 or session_date = ${date}::date)
       group by session_date
     `.then((rows) => rows as { sunday: string; ids: string[] }[]),
     sql`
