@@ -349,6 +349,8 @@ await t('admin-only endpoints are closed before signing in', async () => {
   assert.strictEqual((await api('/api/students')).status, 401)
   assert.strictEqual((await api('/api/stats')).status, 401)
   assert.strictEqual((await api('/api/students/promote')).status, 401)
+  assert.strictEqual((await api('/api/reports/weekly')).status, 401, 'report needs the key')
+  assert.strictEqual((await api('/api/reports/weekly?key=wrong')).status, 401)
   assert.strictEqual((await api('/api/students/promote', { method: 'POST', body: '{}' })).status, 401)
   assert.strictEqual((await api('/api/students/promote', { method: 'DELETE' })).status, 401)
   assert.strictEqual(
@@ -667,6 +669,24 @@ await t('moving up a grade follows the grade names, not the order of the grade l
   } finally {
     await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ grades: saved }) })
   }
+})
+
+await t('the weekly report lists today\'s check-ins by service and grade', async () => {
+  const { status, body } = await api('/api/reports/weekly')
+  assert.strictEqual(status, 200)
+  assert.strictEqual(body.title, 'Bethel Starlight 출석현황')
+  assert.match(body.fileName, /^Bethel Starlight 출석현황_\d{4}년 \d{2}월 \d{2}일$/)
+  assert.deepStrictEqual(body.services.map((s) => s.name), ['2부 예배', '3부 예배'])
+  const listed = body.services.reduce((n, s) => n + s.total, 0)
+  assert.strictEqual(listed, body.totalPresent, 'every check-in is in exactly one service')
+  for (const s of body.services) {
+    assert.strictEqual(s.groups.reduce((n, g) => n + g.count, 0), s.total)
+  }
+  for (const list of ['oneWeek', 'twoWeeks', 'threePlus']) assert.ok(Array.isArray(body.absences[list]))
+  // An earlier date lists none of today's check-ins.
+  const before = await api('/api/reports/weekly?date=2020-01-05')
+  assert.strictEqual(before.body.totalPresent, 0)
+  assert.strictEqual((await api('/api/reports/weekly?date=nope')).status, 400)
 })
 
 await t('signing out closes the admin endpoints again', async () => {

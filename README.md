@@ -224,6 +224,21 @@ OS 굽기부터 아이패드 인증서 설치까지 전체 순서는 [bridge/REA
 - DB 콘솔(Neon SQL Editor)에서 직접 볼 때는 UTC로 나오니, 현지 시각으로 보려면:
   `select checked_in_at at time zone 'America/Los_Angeles' from check_ins;`
 
+### 주간 출석 리포트 (구글 드라이브 PDF)
+
+매주 일요일 오후 1시 30분(서부시간, 서머타임 자동 적용)에
+`Bethel Starlight 출석현황_2026년 12월 27일.pdf` 가 드라이브 폴더에 올라갑니다.
+
+- 앱의 `/api/reports/weekly` 가 그날의 출석을 계산합니다: 2부(10:45까지 체크인),
+  3부(10:46부터), 학년별 이름과 인원, 1주 / 2주 연속 / 3주 이상 연속 결석자.
+  결석은 누군가 체크인한 일요일만 셉니다(예배가 없던 일요일은 건너뜀). 등록하기
+  전의 일요일도 세지 않고, Teacher처럼 학년이 아닌 사람은 결석에서 뺍니다.
+- PDF는 구글 Apps Script(`scripts/weekly-report.gs`)가 만들어 폴더에 저장합니다.
+  설정 방법은 그 파일 맨 위에 있습니다.
+- 리포트에는 아이들 이름이 있어서 키가 있어야 열립니다. 키 만들기 / 바꾸기:
+  `node --env-file=.env.local scripts/report-key.mjs` (DB에는 해시만 저장. 새로
+  만들면 이전 키는 더 이상 쓸 수 없으니 Apps Script의 `REPORT_KEY` 도 바꿔 주세요.)
+
 ---
 
 ## 6. 개발
