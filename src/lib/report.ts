@@ -34,9 +34,21 @@ export interface ReportPerson {
   english: string | null
 }
 
+/**
+ * How a child is written in the report: "김민준(Minjun Kim)"; a child with
+ * only an English name is just "Audrey Sin" (no brackets), and only a Korean
+ * name is just that.
+ */
+export function reportName(person: ReportPerson): string {
+  const korean = person.korean?.trim() || null
+  const english = person.english?.trim() || null
+  if (korean && english) return `${korean}(${english})`
+  return korean ?? english ?? ''
+}
+
 export interface GradeGroup {
   grade: string
-  students: ReportPerson[]
+  students: (ReportPerson & { name: string })[]
   count: number
 }
 
@@ -63,7 +75,11 @@ export function groupByGrade(rows: (ReportPerson & { grade: string })[]): GradeG
   }
   return [...groups.entries()]
     .sort(([a], [b]) => compareGrades(a, b))
-    .map(([grade, students]) => ({ grade, students: students.sort(byName), count: students.length }))
+    .map(([grade, students]) => ({
+      grade,
+      students: students.sort(byName).map((s) => ({ ...s, name: reportName(s) })),
+      count: students.length,
+    }))
 }
 
 /**

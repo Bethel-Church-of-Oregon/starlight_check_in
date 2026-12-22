@@ -11,6 +11,7 @@ import {
   groupByGrade,
   koreanDate,
   reportFileName,
+  reportName,
   serviceFor,
   type ServiceKey,
 } from '@/lib/report'
@@ -96,7 +97,13 @@ export async function GET(request: NextRequest) {
   const absent = (test: (weeks: number) => boolean) =>
     children
       .filter((s) => test(streaks.get(s.id) ?? 0))
-      .map((s) => ({ grade: s.grade, korean: s.korean_name, english: s.english_name, weeks: streaks.get(s.id) ?? 0 }))
+      .map((s) => ({
+        grade: s.grade,
+        korean: s.korean_name,
+        english: s.english_name,
+        name: reportName({ korean: s.korean_name, english: s.english_name }),
+        weeks: streaks.get(s.id) ?? 0,
+      }))
       .sort(
         (a, b) =>
           compareGrades(a.grade, b.grade) ||

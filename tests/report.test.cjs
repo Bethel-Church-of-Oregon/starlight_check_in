@@ -66,6 +66,15 @@ t('a Sunday nobody checked in on is skipped, not an absence', () => {
   assert.strictEqual(s.get('kid'), 2)
 })
 
+t('names read 한글이름(English Name); English only has no brackets', () => {
+  assert.strictEqual(R.reportName({ korean: '김민준', english: 'Minjun Kim' }), '김민준(Minjun Kim)')
+  assert.strictEqual(R.reportName({ korean: null, english: 'Isaac Hur' }), 'Isaac Hur')
+  assert.strictEqual(R.reportName({ korean: '  ', english: 'Isaac Hur' }), 'Isaac Hur', 'blank Korean name')
+  assert.strictEqual(R.reportName({ korean: '이재은', english: null }), '이재은')
+  const [group] = R.groupByGrade([{ grade: '3rd', korean: null, english: 'Isaac Hur' }])
+  assert.strictEqual(group.students[0].name, 'Isaac Hur', 'groups carry the written name')
+})
+
 t('file name and date label are zero-padded', () => {
   assert.strictEqual(R.koreanDate('2027-01-03'), '2027년 01월 03일')
   assert.strictEqual(R.reportFileName('2026-12-27'), 'Bethel Starlight 출석현황_2026년 12월 27일')

@@ -98,39 +98,96 @@ function makeReport(date) {
 
 // --- layout -------------------------------------------------------------------
 
-const GREY = '#666666'
+/** Korean-friendly Google font; falls back if this Docs account lacks it. */
+const FONTS = ['Noto Sans KR', 'Nanum Gothic', 'Arial']
+
+const PURPLE = '#7B4FA0'
+const PURPLE_SOFT = '#F3EDF8'
+const INK = '#26262B'
+const GREY = '#6F6E79'
+const LINE = '#E2E0E7'
+/** 1주, 2주, 3주 이상 — warmer as it gets longer. */
+const ABSENCE_COLOURS = ['#C98A1B', '#D9682B', '#C8423B']
+/** Names per row in a grade's grid. */
+const COLUMNS = 3
+
+let font = FONTS[0]
 
 function build(body, data) {
-  body.setMarginTop(40).setMarginBottom(40).setMarginLeft(48).setMarginRight(48)
+  body.setMarginTop(36).setMarginBottom(36).setMarginLeft(44).setMarginRight(44)
+  pickFont(body)
 
-  // Title on the left, date on the right.
-  const head = body.appendTable([[data.title, data.dateLabel]])
-  head.setBorderWidth(0)
-  styleCell(head.getCell(0, 0), { size: 20, bold: true })
-  styleCell(head.getCell(0, 1), { size: 12, align: DocumentApp.HorizontalAlignment.RIGHT })
+  // Purple band: title on the left, date on the right.
+  const band = body.appendTable([[data.title, data.dateLabel]])
+  band.setBorderWidth(0)
+  band.setColumnWidth(1, 150)
+  for (let c = 0; c < 2; c++) {
+    const cell = band.getCell(0, c)
+    cell.setBackgroundColor(PURPLE)
+    cell.setPaddingTop(14).setPaddingBottom(14).setPaddingLeft(16).setPaddingRight(16)
+    cell.setVerticalAlignment(DocumentApp.VerticalAlignment.CENTER)
+  }
+  styleCell(band.getCell(0, 0), { size: 20, bold: true, color: '#FFFFFF' })
+  styleCell(band.getCell(0, 1), { size: 12, color: '#FFFFFF', align: DocumentApp.HorizontalAlignment.RIGHT })
 
-  const counts = data.services.map((s) => s.name + ' ' + s.total + '명').join(' · ')
-  para(body, counts + ' · 총 ' + data.totalPresent + '명', { size: 11, color: GREY })
+  spacer(body)
+
+  // Three tiles: 2부 · 3부 · 총.
+  const tiles = data.services.map((s) => [s.name, s.total])
+  tiles.push(['총 출석', data.totalPresent])
+  const tileTable = body.appendTable([tiles.map(() => '')])
+  tileTable.setBorderColor('#FFFFFF')
+  tileTable.setBorderWidth(4)
+  tiles.forEach(([label, count], i) => {
+    const cell = tileTable.getCell(0, i)
+    cell.setBackgroundColor(i === tiles.length - 1 ? PURPLE : PURPLE_SOFT)
+    cell.setPaddingTop(8).setPaddingBottom(10)
+    const light = i === tiles.length - 1
+    cell.setText(label)
+    styleParagraph(cell.getChild(0).asParagraph(), {
+      size: 10,
+      color: light ? '#FFFFFF' : GREY,
+      align: DocumentApp.HorizontalAlignment.CENTER,
+    })
+    styleParagraph(cell.appendParagraph(count + '명'), {
+      size: 22,
+      bold: true,
+      color: light ? '#FFFFFF' : PURPLE,
+      align: DocumentApp.HorizontalAlignment.CENTER,
+    })
+  })
 
   // (1) 2부, (2) 3부.
   data.services.forEach((service, i) => {
-    heading(body, '(' + (i + 1) + ') ' + service.name + ' 출석 현황')
-    para(body, service.window + ' 체크인', { size: 10, color: GREY })
+    sectionTitle(body, '(' + (i + 1) + ') ' + service.name + ' 출석 현황', service.window + ' 체크인')
     if (service.groups.length === 0) {
-      para(body, '체크인한 아이가 없습니다.', {})
+      para(body, '체크인한 아이가 없습니다.', { color: GREY })
     }
     service.groups.forEach((group) => {
-      para(body, group.grade + ' — ' + group.count + '명', { bold: true, size: 12 })
-      table(body, group.students.map((s) => [s.korean || '', s.english || '']))
+      para(body, group.grade + '  ·  ' + group.count + '명', { size: 11, bold: true, color: PURPLE, before: 10 })
+      grid(body, group.students.map(personName))
     })
-    para(body, '총 ' + service.total + '명', { bold: true, size: 12 })
+    para(body, '총 ' + service.total + '명', {
+      size: 12,
+      bold: true,
+      color: INK,
+      before: 8,
+      align: DocumentApp.HorizontalAlignment.RIGHT,
+    })
   })
 
   // (3) 결석자.
-  heading(body, '(3) 결석자 현황')
-  absentList(body, '1주 결석', data.absences.oneWeek, false)
-  absentList(body, '2주 연속 결석', data.absences.twoWeeks, false)
-  absentList(body, '3주 이상 연속 결석', data.absences.threePlus, true)
+  sectionTitle(body, '(3) 결석자 현황', '체크인이 있었던 일요일 기준')
+  absentList(body, '1주 결석', data.absences.oneWeek, false, ABSENCE_COLOURS[0])
+  absentList(body, '2주 연속 결석', data.absences.twoWeeks, false, ABSENCE_COLOURS[1])
+  absentList(body, '3주 이상 연속 결석', data.absences.threePlus, true, ABSENCE_COLOURS[2])
+
+  spacer(body)
+  para(body, 'Bethel Starlight Check-in · 자동 생성', {
+    size: 8,
+    color: GREY,
+    align: DocumentApp.HorizontalAlignment.CENTER,
+  })
 
   // A new Doc starts with one empty paragraph; drop it.
   const first = body.getChild(0)
@@ -139,61 +196,118 @@ function build(body, data) {
   }
 }
 
-function absentList(body, title, people, showWeeks) {
-  para(body, title + ' — ' + people.length + '명', { bold: true, size: 12 })
+/** "김민준(Minjun Kim)"; English only: "Isaac Hur". The app sends it as `name`. */
+function personName(p) {
+  if (p.name) return p.name
+  if (p.korean && p.english) return p.korean + '(' + p.english + ')'
+  return p.korean || p.english || ''
+}
+
+function absentList(body, title, people, showWeeks, colour) {
+  para(body, title + '  ·  ' + people.length + '명', { size: 11, bold: true, color: colour, before: 12 })
   if (people.length === 0) {
     para(body, '없음', { color: GREY })
     return
   }
-  table(
-    body,
-    people.map((p) => {
-      const row = [p.grade, p.korean || '', p.english || '']
-      if (showWeeks) row.push(p.weeks + '주')
-      return row
-    })
-  )
+  const header = showWeeks ? ['학년', '이름', '연속 결석'] : ['학년', '이름']
+  const rows = people.map((p) => {
+    const row = [p.grade, personName(p)]
+    if (showWeeks) row.push(p.weeks + '주')
+    return row
+  })
+  const t = body.appendTable([header].concat(rows))
+  t.setBorderColor(LINE)
+  t.setColumnWidth(0, 90)
+  if (showWeeks) t.setColumnWidth(2, 80)
+  for (let r = 0; r < t.getNumRows(); r++) {
+    const row = t.getRow(r)
+    for (let c = 0; c < row.getNumCells(); c++) {
+      const cell = row.getCell(c)
+      cell.setPaddingTop(4).setPaddingBottom(4).setPaddingLeft(8)
+      if (r === 0) cell.setBackgroundColor(PURPLE_SOFT)
+      styleCell(cell, { size: r === 0 ? 9 : 10, bold: r === 0, color: r === 0 ? GREY : INK })
+    }
+  }
 }
 
-function heading(body, text) {
-  const p = body.appendParagraph(text)
-  p.setHeading(DocumentApp.ParagraphHeading.HEADING2)
-  p.setSpacingBefore(18)
-  return p
+/** Names in a grid, COLUMNS to a row, each in its own cell. */
+function grid(body, names) {
+  if (names.length === 0) return
+  const rows = []
+  for (let i = 0; i < names.length; i += COLUMNS) {
+    const row = names.slice(i, i + COLUMNS)
+    while (row.length < COLUMNS) row.push('')
+    rows.push(row)
+  }
+  const t = body.appendTable(rows)
+  t.setBorderColor(LINE)
+  for (let r = 0; r < t.getNumRows(); r++) {
+    const row = t.getRow(r)
+    for (let c = 0; c < row.getNumCells(); c++) {
+      const cell = row.getCell(c)
+      cell.setPaddingTop(5).setPaddingBottom(5).setPaddingLeft(8).setPaddingRight(6)
+      styleCell(cell, { size: 10, color: INK })
+    }
+  }
+}
+
+function sectionTitle(body, title, subtitle) {
+  spacer(body)
+  body.appendHorizontalRule()
+  para(body, title, { size: 15, bold: true, color: PURPLE, before: 6 })
+  if (subtitle) para(body, subtitle, { size: 9, color: GREY, before: 0 })
 }
 
 /** A plain paragraph with every attribute set, so nothing leaks from the one before. */
 function para(body, text, opts) {
-  const p = body.appendParagraph(text)
+  return styleParagraph(body.appendParagraph(text), opts)
+}
+
+function spacer(body) {
+  const p = body.appendParagraph('')
   p.setHeading(DocumentApp.ParagraphHeading.NORMAL)
-  p.setAlignment(opts.align || DocumentApp.HorizontalAlignment.LEFT)
-  p.setSpacingBefore(opts.bold ? 8 : 2)
-  const t = p.editAsText()
-  t.setFontSize(opts.size || 11)
-  t.setBold(Boolean(opts.bold))
-  t.setForegroundColor(opts.color || '#000000')
+  p.setSpacingBefore(0).setSpacingAfter(0)
   return p
 }
 
-function table(body, rows) {
-  if (rows.length === 0) return
-  const t = body.appendTable(rows)
-  t.setBorderColor('#d9d9d9')
-  for (let r = 0; r < t.getNumRows(); r++) {
-    const row = t.getRow(r)
-    for (let c = 0; c < row.getNumCells(); c++) styleCell(row.getCell(c), { size: 10 })
-  }
+function styleParagraph(p, opts) {
+  p.setHeading(DocumentApp.ParagraphHeading.NORMAL)
+  p.setAlignment(opts.align || DocumentApp.HorizontalAlignment.LEFT)
+  p.setSpacingBefore(opts.before === undefined ? 2 : opts.before)
+  p.setSpacingAfter(2)
+  if (p.getText() === '') return p
+  const t = p.editAsText()
+  t.setFontFamily(font)
+  t.setFontSize(opts.size || 11)
+  t.setBold(Boolean(opts.bold))
+  t.setForegroundColor(opts.color || INK)
+  return p
 }
 
 function styleCell(cell, opts) {
-  cell.setPaddingTop(2).setPaddingBottom(2)
   const p = cell.getChild(0).asParagraph()
   p.setHeading(DocumentApp.ParagraphHeading.NORMAL)
   p.setAlignment(opts.align || DocumentApp.HorizontalAlignment.LEFT)
-  // An empty cell (no Korean name) has no text to style.
+  // An empty cell (the end of a grid row) has no text to style.
   if (cell.getText() === '') return
   const t = cell.editAsText()
+  t.setFontFamily(font)
   t.setFontSize(opts.size || 11)
   t.setBold(Boolean(opts.bold))
-  t.setForegroundColor('#000000')
+  t.setForegroundColor(opts.color || INK)
+}
+
+/** Use the first font in FONTS that this Docs account accepts. */
+function pickFont(body) {
+  const probe = body.appendParagraph('가')
+  for (const name of FONTS) {
+    try {
+      probe.editAsText().setFontFamily(name)
+      font = name
+      break
+    } catch (e) {
+      // Not available here: try the next one.
+    }
+  }
+  probe.removeFromParent()
 }
