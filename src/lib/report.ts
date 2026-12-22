@@ -35,15 +35,11 @@ export interface ReportPerson {
 }
 
 /**
- * How a child is written in the report: "김민준(Minjun Kim)"; a child with
- * only an English name is just "Audrey Sin" (no brackets), and only a Korean
- * name is just that.
+ * How a child is written in the report: the Korean name ("김민준"), or the
+ * English name ("Isaac Hur") for a child who has no Korean one.
  */
 export function reportName(person: ReportPerson): string {
-  const korean = person.korean?.trim() || null
-  const english = person.english?.trim() || null
-  if (korean && english) return `${korean}(${english})`
-  return korean ?? english ?? ''
+  return person.korean?.trim() || person.english?.trim() || ''
 }
 
 export interface GradeGroup {

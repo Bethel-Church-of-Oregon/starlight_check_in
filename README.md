@@ -238,6 +238,9 @@ OS 굽기부터 아이패드 인증서 설치까지 전체 순서는 [bridge/REA
 - 리포트에는 아이들 이름이 있어서 키가 있어야 열립니다. 키 만들기 / 바꾸기:
   `node --env-file=.env.local scripts/report-key.mjs` (DB에는 해시만 저장. 새로
   만들면 이전 키는 더 이상 쓸 수 없으니 Apps Script의 `REPORT_KEY` 도 바꿔 주세요.)
+- 페이지 번호: Apps Script는 페이지 번호를 직접 넣지 못합니다. 바닥글에 페이지
+  번호를 넣은 빈 구글 문서를 하나 만들고, 그 문서 ID를 스크립트 속성
+  `TEMPLATE_DOC_ID` 에 넣으면 매주 그 문서를 복사해서 리포트를 만듭니다.
 
 ---
 

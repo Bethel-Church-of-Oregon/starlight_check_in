@@ -13,6 +13,9 @@
  *   1. Project Settings → Script Properties:
  *        REPORT_URL  https://<the app's address>/api/reports/weekly
  *        REPORT_KEY  the key printed by `node scripts/report-key.mjs`
+ *        TEMPLATE_DOC_ID  (optional) a Google Doc with page numbers in its
+ *                         footer; each report is made on a copy of it.
+ *                         Apps Script cannot insert page numbers itself.
  *   2. Run `setup` (authorise when asked). It creates the weekly trigger.
  *   3. Optional: run `runNow` to make today's report straight away.
  *
@@ -39,9 +42,11 @@ function setup() {
     .nearMinute(30)
     .inTimezone(TIMEZONE)
     .create()
-  // Touch the folder so the permission prompt covers it, and fail early if
-  // this account cannot reach it.
+  // Touch the folder (and template) so the permission prompt covers them,
+  // and fail early if this account cannot reach them.
   Logger.log('Report folder: ' + DriveApp.getFolderById(FOLDER_ID).getName())
+  const template = props.getProperty('TEMPLATE_DOC_ID')
+  if (template) Logger.log('Template: ' + DriveApp.getFileById(template).getName())
   Logger.log('매주 일요일 오후 1:30 (' + TIMEZONE + ')에 실행됩니다.')
 }
 
@@ -80,7 +85,7 @@ function makeReport(date) {
   }
   const data = JSON.parse(response.getContentText())
 
-  const doc = DocumentApp.create(data.fileName)
+  const doc = newDoc(data.fileName)
   build(doc.getBody(), data)
   doc.saveAndClose()
 
@@ -94,6 +99,20 @@ function makeReport(date) {
   folder.createFile(pdf)
   docFile.setTrashed(true)
   Logger.log('Saved ' + name)
+}
+
+/**
+ * A fresh Doc for the report: a copy of TEMPLATE_DOC_ID when set (its footer
+ * carries the page numbers, which Apps Script cannot insert), else a blank
+ * Doc without page numbers.
+ */
+function newDoc(name) {
+  const templateId = PropertiesService.getScriptProperties().getProperty('TEMPLATE_DOC_ID')
+  if (!templateId) return DocumentApp.create(name)
+  const copy = DriveApp.getFileById(templateId).makeCopy(name)
+  const doc = DocumentApp.openById(copy.getId())
+  doc.getBody().clear()
+  return doc
 }
 
 // --- layout -------------------------------------------------------------------
@@ -115,10 +134,9 @@ let font = FONTS[0]
 
 function build(body, data) {
   body.setMarginTop(36).setMarginBottom(36).setMarginLeft(44).setMarginRight(44)
-  pickFont(body)
 
   // Purple band: title on the left, date on the right.
-  const band = body.appendTable([[data.title, data.dateLabel]])
+  const band = body.appendTable([[data.title || ' ', data.dateLabel || ' ']])
   band.setBorderWidth(0)
   band.setColumnWidth(1, 150)
   for (let c = 0; c < 2; c++) {
@@ -135,7 +153,7 @@ function build(body, data) {
   // Three tiles: 2부 · 3부 · 총.
   const tiles = data.services.map((s) => [s.name, s.total])
   tiles.push(['총 출석', data.totalPresent])
-  const tileTable = body.appendTable([tiles.map(() => '')])
+  const tileTable = body.appendTable([tiles.map(() => ' ')])
   tileTable.setBorderColor('#FFFFFF')
   tileTable.setBorderWidth(4)
   tiles.forEach(([label, count], i) => {
@@ -159,13 +177,13 @@ function build(body, data) {
 
   // (1) 2부, (2) 3부.
   data.services.forEach((service, i) => {
-    sectionTitle(body, '(' + (i + 1) + ') ' + service.name + ' 출석 현황', service.window + ' 체크인')
+    sectionTitle(body, '(' + (i + 1) + ') ' + service.name + ' 출석 현황')
     if (service.groups.length === 0) {
       para(body, '체크인한 아이가 없습니다.', { color: GREY })
     }
     service.groups.forEach((group) => {
-      para(body, group.grade + '  ·  ' + group.count + '명', { size: 11, bold: true, color: PURPLE, before: 10 })
-      grid(body, group.students.map(personName))
+      para(body, group.grade + '  -  ' + group.count + '명', { size: 11, bold: true, color: PURPLE, before: 10 })
+      grid(body, group.students.map((s) => personName(s) || ' '))
     })
     para(body, '총 ' + service.total + '명', {
       size: 12,
@@ -177,7 +195,7 @@ function build(body, data) {
   })
 
   // (3) 결석자.
-  sectionTitle(body, '(3) 결석자 현황', '체크인이 있었던 일요일 기준')
+  sectionTitle(body, '(3) 결석자 현황')
   absentList(body, '1주 결석', data.absences.oneWeek, false, ABSENCE_COLOURS[0])
   absentList(body, '2주 연속 결석', data.absences.twoWeeks, false, ABSENCE_COLOURS[1])
   absentList(body, '3주 이상 연속 결석', data.absences.threePlus, true, ABSENCE_COLOURS[2])
@@ -189,29 +207,32 @@ function build(body, data) {
     align: DocumentApp.HorizontalAlignment.CENTER,
   })
 
-  // A new Doc starts with one empty paragraph; drop it.
+  // A new Doc starts with one empty paragraph; drop it. If Docs will not
+  // allow it, a blank line at the top is harmless.
   const first = body.getChild(0)
   if (first.getType() === DocumentApp.ElementType.PARAGRAPH && first.asParagraph().getText() === '') {
-    first.removeFromParent()
+    try {
+      first.removeFromParent()
+    } catch (e) {
+      // Keep it.
+    }
   }
 }
 
-/** "김민준(Minjun Kim)"; English only: "Isaac Hur". The app sends it as `name`. */
+/** The Korean name ("김민준"), or the English one ("Isaac Hur") without a Korean name. */
 function personName(p) {
-  if (p.name) return p.name
-  if (p.korean && p.english) return p.korean + '(' + p.english + ')'
-  return p.korean || p.english || ''
+  return p.korean || p.english || p.name || ''
 }
 
 function absentList(body, title, people, showWeeks, colour) {
-  para(body, title + '  ·  ' + people.length + '명', { size: 11, bold: true, color: colour, before: 12 })
+  para(body, title + '  -  ' + people.length + '명', { size: 11, bold: true, color: colour, before: 12 })
   if (people.length === 0) {
     para(body, '없음', { color: GREY })
     return
   }
   const header = showWeeks ? ['학년', '이름', '연속 결석'] : ['학년', '이름']
   const rows = people.map((p) => {
-    const row = [p.grade, personName(p)]
+    const row = [p.grade || ' ', personName(p) || ' ']
     if (showWeeks) row.push(p.weeks + '주')
     return row
   })
@@ -236,7 +257,8 @@ function grid(body, names) {
   const rows = []
   for (let i = 0; i < names.length; i += COLUMNS) {
     const row = names.slice(i, i + COLUMNS)
-    while (row.length < COLUMNS) row.push('')
+    // Docs will not insert an empty string: pad with a space.
+    while (row.length < COLUMNS) row.push(' ')
     rows.push(row)
   }
   const t = body.appendTable(rows)
@@ -263,11 +285,9 @@ function para(body, text, opts) {
   return styleParagraph(body.appendParagraph(text), opts)
 }
 
+/** A blank line (a single space: Docs will not insert an empty string). */
 function spacer(body) {
-  const p = body.appendParagraph('')
-  p.setHeading(DocumentApp.ParagraphHeading.NORMAL)
-  p.setSpacingBefore(0).setSpacingAfter(0)
-  return p
+  return para(body, ' ', { size: 6, before: 0 })
 }
 
 function styleParagraph(p, opts) {
@@ -277,7 +297,7 @@ function styleParagraph(p, opts) {
   p.setSpacingAfter(2)
   if (p.getText() === '') return p
   const t = p.editAsText()
-  t.setFontFamily(font)
+  setFont(t)
   t.setFontSize(opts.size || 11)
   t.setBold(Boolean(opts.bold))
   t.setForegroundColor(opts.color || INK)
@@ -288,26 +308,28 @@ function styleCell(cell, opts) {
   const p = cell.getChild(0).asParagraph()
   p.setHeading(DocumentApp.ParagraphHeading.NORMAL)
   p.setAlignment(opts.align || DocumentApp.HorizontalAlignment.LEFT)
-  // An empty cell (the end of a grid row) has no text to style.
   if (cell.getText() === '') return
   const t = cell.editAsText()
-  t.setFontFamily(font)
+  setFont(t)
   t.setFontSize(opts.size || 11)
   t.setBold(Boolean(opts.bold))
   t.setForegroundColor(opts.color || INK)
 }
 
-/** Use the first font in FONTS that this Docs account accepts. */
-function pickFont(body) {
-  const probe = body.appendParagraph('가')
-  for (const name of FONTS) {
+/**
+ * Set the report font, falling back down FONTS if Docs refuses one. Done on
+ * the text itself: Docs will not let a script empty or remove a probe
+ * paragraph, so the font is not tried out on one first.
+ */
+function setFont(text) {
+  while (true) {
     try {
-      probe.editAsText().setFontFamily(name)
-      font = name
-      break
+      text.setFontFamily(font)
+      return
     } catch (e) {
-      // Not available here: try the next one.
+      const next = FONTS[FONTS.indexOf(font) + 1]
+      if (!next) return // keep Docs' default font
+      font = next
     }
   }
-  probe.removeFromParent()
 }

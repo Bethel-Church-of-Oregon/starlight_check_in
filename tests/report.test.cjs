@@ -66,8 +66,8 @@ t('a Sunday nobody checked in on is skipped, not an absence', () => {
   assert.strictEqual(s.get('kid'), 2)
 })
 
-t('names read 한글이름(English Name); English only has no brackets', () => {
-  assert.strictEqual(R.reportName({ korean: '김민준', english: 'Minjun Kim' }), '김민준(Minjun Kim)')
+t('names are the Korean name, or the English one when there is no Korean name', () => {
+  assert.strictEqual(R.reportName({ korean: '김민준', english: 'Minjun Kim' }), '김민준')
   assert.strictEqual(R.reportName({ korean: null, english: 'Isaac Hur' }), 'Isaac Hur')
   assert.strictEqual(R.reportName({ korean: '  ', english: 'Isaac Hur' }), 'Isaac Hur', 'blank Korean name')
   assert.strictEqual(R.reportName({ korean: '이재은', english: null }), '이재은')
